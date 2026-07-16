@@ -17,8 +17,9 @@ alwaysApply: true
 
 - **`backend/`**：FastAPI 应用；入口 [`backend/app/main.py`](backend/app/main.py)；路由置于 [`backend/app/api/`](backend/app/api/)；配置与数据库会话见 [`backend/app/core/`](backend/app/core/)。
 - **`frontend/`**：**正式 Web 界面**（Vite + React + TS + Refine + shadcn/ui）；本地启动见根目录 [`README.md`](README.md)。
-- **`docs/`**：产品设计、实现计划（[`docs/PROJECT_PILOT_v0.1_设计文档.md`](docs/PROJECT_PILOT_v0.1_设计文档.md)、[`docs/PROJECT_PILOT_Implementation_Plan.md`](docs/PROJECT_PILOT_Implementation_Plan.md) 等）。
-- **`changelogs/`**：按日归档的变更记录，规则见 [`changelogs/README.md`](changelogs/README.md)。**每次开发迭代应追加当日文件**，同一天多次提交写在同一日文件中。
+- **`docs/`**：**本地私有**（已 gitignore）：产品设计、实现计划、运营稿、内部评审及每日详细变更记录（`docs/changelogs/`）。**不要** `git add docs/`。公开说明以根 [`README.md`](README.md) 与 [`assets/`](assets/) 为准。
+- **`assets/`**：可公开素材（品牌图标、README 截图等），如 [`assets/screenshots/`](assets/screenshots/)。
+- **[`CHANGELOG.md`](CHANGELOG.md)**：公开版本摘要，只记录面向用户的重要变化；每日工程细节写入本地 `docs/changelogs/CHANGELOG_YYYY-MM-DD.md`。
 - **`contracts/`**：**API 契约快照** — [`contracts/openapi.json`](contracts/openapi.json) 与当前 FastAPI 的 `app.openapi()` 一致；说明与更新方式见 [`contracts/README.md`](contracts/README.md)。
 
 ## 修改 API 时的检查清单
@@ -32,11 +33,11 @@ alwaysApply: true
 
 - **契约优先**：改动字段前对齐 OpenAPI，避免 Web 与脚本假设不一致。
 - **Web 与 API 同步**：新列表/表单/看板能力对应后端资源与筛选参数；避免只做其一。
-- **变更可追溯**：合并或交付前更新 [`changelogs/CHANGELOG_YYYY-MM-DD.md`](changelogs/README.md)；索引更新 [`changelogs/README.md`](changelogs/README.md)。
+- **变更可追溯**：开发迭代追加本地 `docs/changelogs/CHANGELOG_YYYY-MM-DD.md`；只有面向用户的重要变化才同步到公开 [`CHANGELOG.md`](CHANGELOG.md)。
 
 ## Web 前端路线（Refine + shadcn）
 
-与实现计划及 [`docs/PROJECT_PILOT_Implementation_Plan.md`](docs/PROJECT_PILOT_Implementation_Plan.md) 一致：Refine 负责资源与数据层常见模式；UI 使用 shadcn/ui（源码在仓内，便于定制）；请求经 **统一出口**（如 `src/lib/api` 或 Refine `dataProvider`），避免散落 `fetch`。
+与本地实现计划（`docs/`，不上 GitHub）及现有 `frontend/` 一致：Refine 负责资源与数据层常见模式；UI 使用 shadcn/ui（源码在仓内，便于定制）；请求经 **统一出口**（如 `src/lib/api` 或 Refine `dataProvider`），避免散落 `fetch`。
 
 ## 与 disclosureDataCollect 的差异（摘要）
 
@@ -47,6 +48,6 @@ alwaysApply: true
 
 ## 更新日志（强制约定）
 
-- **每天一个文件**：`changelogs/CHANGELOG_YYYY-MM-DD.md`。
-- **同一天多次变更**：写入**当日同一文件**，用新增小节或列表追加。
-- **建议结构**：范围 → 代码变更 → 验证记录 → 后续建议。模板见 [`changelogs/README.md`](changelogs/README.md)。
+- **私有每日记录**：`docs/changelogs/CHANGELOG_YYYY-MM-DD.md`；每天一个文件，同日多次变更继续追加。
+- **公开版本摘要**：根 [`CHANGELOG.md`](CHANGELOG.md)；按版本维护，只写用户可感知的重要新增、变更和修复。
+- **不要发布内部细节**：调试过程、内部评审、运营计划和私有文档链接只写入 `docs/changelogs/`。

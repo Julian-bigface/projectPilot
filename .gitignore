@@ -89,3 +89,50 @@ release-artifacts/
 ..env
 **/.env
 !**/.env.example
+
+# 产品设计 / 运营 / 内部方案（仅本地；公开门面用 README + assets/）
+# 截图等需上 GitHub 的素材放在 assets/（如 assets/screenshots/），不要放进 docs/
+docs/
+# 旧的每日记录目录已迁入 docs/changelogs/；公开摘要仅用根 CHANGELOG.md
+changelogs/
+
+# Personal dev notes / 开发日志 / 草稿（不上 GitHub）
+# 类名约定：项目根层 NOTES.md / drafts/ / memory/ / notes/ / journal/ 等
+**/NOTES.md
+**/NOTE.md
+**/note.md
+**/NOTES/
+**/notes/
+**/NOTE/
+**/note/
+**/NOTES/*.md
+**/notes/*.md
+drafts/
+**/drafts/
+memory/
+**/memory/
+memories/
+**/memories/
+journal.md
+**/journal.md
+diary/
+**/diary/
+*.local.md
+*.private.md
+*.scratch.md
+# Obsidian / 笔记软件
+.obsidian/
+*.excalidraw/
+# 任意带 personal/dev/private/draft 前缀的文件
+**/personal-*
+**/dev-notes*
+**/dev_notes*
+**/private-*
+**/draft-*
+**/notes.md
+
+# one-off helper scripts (个人临时)
+commit-this-batch.sh
+
+# 已生成产物（不进 git 跟踪，按需本地保留）
+README.pdf

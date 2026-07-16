@@ -10,8 +10,9 @@
 |------|------|
 | `backend/` | FastAPI：`app/main.py` 入口；`app/api/` 路由；`app/models/`、`app/schemas/`；`app/core/` 配置与异步数据库会话。 |
 | `frontend/` | **Web 界面**（Vite + React + TS + Refine + shadcn/ui）；开发默认 `http://localhost:5173`，详见根目录 [`README.md`](README.md)。 |
-| `docs/` | 产品设计、实现计划与思路笔记。 |
-| `changelogs/` | 按日变更日志，见 [`changelogs/README.md`](changelogs/README.md)。 |
+| `docs/` | **本地私有**（gitignore）：产品设计、实现计划、运营、内部笔记和 `docs/changelogs/` 每日记录；不进 GitHub。 |
+| `assets/` | 公开素材：品牌图、[`assets/screenshots/`](assets/screenshots/) 等 README 用图。 |
+| [`CHANGELOG.md`](CHANGELOG.md) | 公开版本摘要，只记录面向用户的重要变化。 |
 | `contracts/` | **OpenAPI 契约**：[`contracts/openapi.json`](contracts/openapi.json) 为与当前后端一致的可提交快照，见 [`contracts/README.md`](contracts/README.md)。 |
 | `scripts/` | 工具脚本，如 [`scripts/export_openapi.py`](scripts/export_openapi.py) 用于重新生成契约。 |
 
@@ -34,10 +35,10 @@
 
 ## Cursor 工作区
 
-请在仓库 **根目录** `10_ProjectPilot` 打开 Cursor，使 `backend`、`frontend`、`contracts`、`docs`、`changelogs` 处于同一上下文。
+请在仓库 **根目录** `10_ProjectPilot` 打开 Cursor，使 `backend`、`frontend`、`contracts`、`docs` 处于同一上下文。
 
 ## 规则摘要
 
 - API 或模型变更：同步 **`frontend/`** 调用层与类型；**并运行** `python scripts/export_openapi.py` **更新** `contracts/openapi.json`。
-- **每次迭代**：追加当日 [`changelogs/CHANGELOG_YYYY-MM-DD.md`](changelogs/README.md)。
+- **每次迭代**：追加本地 `docs/changelogs/CHANGELOG_YYYY-MM-DD.md`；发版时将用户可感知变化提炼到根 [`CHANGELOG.md`](CHANGELOG.md)。
 - **GUI 口径**：**Web UI = 主 GUI**；**非 Tkinter / 非原生桌面壳**。
