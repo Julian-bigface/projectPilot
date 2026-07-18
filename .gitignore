@@ -136,3 +136,5 @@ commit-this-batch.sh
 
 # 已生成产物（不进 git 跟踪，按需本地保留）
 README.pdf
+# 内容工厂本地生成封面 / 风格示例 / 参考图（运行时落盘，勿提交）
+backend/data/content_factory_assets/
