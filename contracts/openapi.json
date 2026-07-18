@@ -3216,6 +3216,180 @@
         }
       }
     },
+    "/api/project-libraries/{library_id}/content-factory/cover-styles/{style_id}/agent/messages": {
+      "post": {
+        "tags": [
+          "project-libraries",
+          "content-factory"
+        ],
+        "summary": "Post Cover Style Agent Message",
+        "operationId": "post_cover_style_agent_message_api_project_libraries__library_id__content_factory_cover_styles__style_id__agent_messages_post",
+        "parameters": [
+          {
+            "name": "style_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Style Id"
+            }
+          },
+          {
+            "name": "library_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Library Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CoverStyleAgentMessageRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoverStyleAgentMessageResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "project-libraries",
+          "content-factory"
+        ],
+        "summary": "Get Cover Style Agent Messages",
+        "description": "Load the unique conversation + recent messages for this style (UI hydrate).",
+        "operationId": "get_cover_style_agent_messages_api_project_libraries__library_id__content_factory_cover_styles__style_id__agent_messages_get",
+        "parameters": [
+          {
+            "name": "style_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Style Id"
+            }
+          },
+          {
+            "name": "library_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Library Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoverStyleAgentHistoryResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/project-libraries/{library_id}/content-factory/cover-styles/{style_id}/agent/messages/stream": {
+      "post": {
+        "tags": [
+          "project-libraries",
+          "content-factory"
+        ],
+        "summary": "Post Cover Style Agent Message Stream",
+        "description": "NDJSON 流式 Agent：turn_start / tool_call / tool_result / reply / done。",
+        "operationId": "post_cover_style_agent_message_stream_api_project_libraries__library_id__content_factory_cover_styles__style_id__agent_messages_stream_post",
+        "parameters": [
+          {
+            "name": "style_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Style Id"
+            }
+          },
+          {
+            "name": "library_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Library Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CoverStyleAgentMessageRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/project-libraries/{library_id}/content-factory/cover-styles/{style_id}/revisions": {
       "get": {
         "tags": [
@@ -6387,6 +6561,183 @@
         "type": "object",
         "title": "CoverPromptRecord"
       },
+      "CoverStyleAgentHistoryMessage": {
+        "properties": {
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "content": {
+            "type": "string",
+            "title": "Content"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "role",
+          "content"
+        ],
+        "title": "CoverStyleAgentHistoryMessage"
+      },
+      "CoverStyleAgentHistoryResponse": {
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "title": "Conversation Id"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CoverStyleAgentHistoryMessage"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "conversation_id"
+        ],
+        "title": "CoverStyleAgentHistoryResponse"
+      },
+      "CoverStyleAgentMessageRequest": {
+        "properties": {
+          "message": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Message"
+          },
+          "conversation_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "message"
+        ],
+        "title": "CoverStyleAgentMessageRequest"
+      },
+      "CoverStyleAgentMessageResponse": {
+        "properties": {
+          "style": {
+            "$ref": "#/components/schemas/CoverStyleRead"
+          },
+          "reply": {
+            "type": "string",
+            "title": "Reply"
+          },
+          "tools_applied": {
+            "items": {
+              "$ref": "#/components/schemas/CoverStyleAgentStepSummary"
+            },
+            "type": "array",
+            "title": "Tools Applied"
+          },
+          "events_added": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Events Added"
+          },
+          "conversation_id": {
+            "type": "string",
+            "title": "Conversation Id"
+          },
+          "current_state_diff": {
+            "additionalProperties": {
+              "items": {},
+              "type": "array"
+            },
+            "type": "object",
+            "title": "Current State Diff"
+          }
+        },
+        "type": "object",
+        "required": [
+          "style",
+          "reply",
+          "conversation_id"
+        ],
+        "title": "CoverStyleAgentMessageResponse"
+      },
+      "CoverStyleAgentStepSummary": {
+        "properties": {
+          "tool": {
+            "type": "string",
+            "title": "Tool"
+          },
+          "ok": {
+            "type": "boolean",
+            "title": "Ok",
+            "default": true
+          },
+          "skipped": {
+            "type": "boolean",
+            "title": "Skipped",
+            "default": false
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tool"
+        ],
+        "title": "CoverStyleAgentStepSummary"
+      },
       "CoverStyleDesignAnalysis": {
         "properties": {
           "design_category": {
@@ -6640,6 +6991,11 @@
             "title": "Force",
             "default": false
           },
+          "record_revision": {
+            "type": "boolean",
+            "title": "Record Revision",
+            "default": true
+          },
           "prompt_prefix": {
             "anyOf": [
               {
@@ -6877,7 +7233,7 @@
           },
           "instruction": {
             "type": "string",
-            "maxLength": 2000,
+            "maxLength": 500,
             "minLength": 1,
             "title": "Instruction"
           },
@@ -6917,7 +7273,7 @@
         "properties": {
           "instruction": {
             "type": "string",
-            "maxLength": 2000,
+            "maxLength": 500,
             "minLength": 1,
             "title": "Instruction"
           },
@@ -7024,9 +7380,15 @@
         "properties": {
           "instruction": {
             "type": "string",
-            "maxLength": 2000,
+            "maxLength": 500,
             "minLength": 1,
             "title": "Instruction"
+          },
+          "source": {
+            "type": "string",
+            "pattern": "^(ai_refine|user_save|preview)$",
+            "title": "Source",
+            "default": "ai_refine"
           },
           "design_analysis": {
             "anyOf": [
@@ -7171,6 +7533,38 @@
               }
             ],
             "title": "Example Image Url"
+          },
+          "event_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Type"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "before_snapshot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CoverStyleRevisionSnapshotPayload"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -7183,6 +7577,54 @@
           "prompt_template"
         ],
         "title": "CoverStyleRevisionRead"
+      },
+      "CoverStyleRevisionSnapshotPayload": {
+        "properties": {
+          "design_analysis": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CoverStyleDesignAnalysis"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "prompt_prefix": {
+            "type": "string",
+            "title": "Prompt Prefix",
+            "default": ""
+          },
+          "prompt_template": {
+            "type": "string",
+            "title": "Prompt Template",
+            "default": ""
+          },
+          "negative_prompt": {
+            "type": "string",
+            "title": "Negative Prompt",
+            "default": ""
+          },
+          "color_tokens": {
+            "$ref": "#/components/schemas/ColorTokensRead"
+          },
+          "font_tokens": {
+            "$ref": "#/components/schemas/FontTokensRead"
+          },
+          "style_report": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Style Report"
+          }
+        },
+        "type": "object",
+        "title": "CoverStyleRevisionSnapshotPayload"
       },
       "CoverStyleRevisionSummary": {
         "properties": {
@@ -7223,6 +7665,28 @@
               }
             ],
             "title": "Example Image Url"
+          },
+          "event_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Type"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
           }
         },
         "type": "object",

@@ -30,17 +30,23 @@ export default defineConfig({
     include: ["src/**/*.test.ts"],
   },
   server: {
+    // Windows Hyper-V 等可能保留 5136–5235，默认 5173 会 EACCES
+    host: "127.0.0.1",
+    port: 5273,
+    strictPort: false,
+    // 流式 NDJSON 禁用代理缓冲，否则 Agent 过程无法实时展示
     proxy: {
       "/api": {
         target: "http://127.0.0.1:8000",
         changeOrigin: true,
         configure: (proxy) => {
-          proxy.on("proxyRes", (proxyRes) => {
+          proxy.on("proxyRes", (proxyRes, req) => {
             const contentType = proxyRes.headers["content-type"] ?? ""
-            if (
+            const isStream =
               contentType.includes("ndjson") ||
-              contentType.includes("text/event-stream")
-            ) {
+              contentType.includes("text/event-stream") ||
+              req.url?.includes("/agent/messages/stream")
+            if (isStream) {
               proxyRes.headers["cache-control"] = "no-cache, no-transform"
               proxyRes.headers["x-accel-buffering"] = "no"
             }

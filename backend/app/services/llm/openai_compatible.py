@@ -7,7 +7,7 @@ from typing import Any
 
 import httpx
 
-from app.services.llm.provider import LlmError
+from app.services.llm.provider import ChatCompletionResult, ChatToolCall, LlmError
 
 _DEFAULT_TIMEOUT = httpx.Timeout(120.0, connect=15.0)
 
@@ -203,3 +203,104 @@ class OpenAiCompatibleProvider:
                             yield content
         except httpx.HTTPError as err:
             raise LlmError(f"LLM 网络错误：{err}") from err
+
+    @staticmethod
+    def _parse_chat_message(message: dict[str, Any]) -> ChatCompletionResult:
+        content = message.get("content")
+        if isinstance(content, list):
+            text_parts = [
+                part.get("text", "")
+                for part in content
+                if isinstance(part, dict) and part.get("type") == "text"
+            ]
+            content = "".join(text_parts) if text_parts else None
+        if not isinstance(content, str) or not content.strip():
+            reasoning = message.get("reasoning_content")
+            if isinstance(reasoning, str) and reasoning.strip():
+                content = reasoning
+            else:
+                content = None
+        elif content:
+            from app.services.llm.json_extract import strip_reasoning_blocks
+
+            content = strip_reasoning_blocks(content.strip())
+
+        tool_calls: list[ChatToolCall] = []
+        raw_tool_calls = message.get("tool_calls")
+        if isinstance(raw_tool_calls, list):
+            for item in raw_tool_calls:
+                if not isinstance(item, dict):
+                    continue
+                fn = item.get("function")
+                if not isinstance(fn, dict):
+                    continue
+                name = fn.get("name")
+                args = fn.get("arguments")
+                call_id = item.get("id")
+                if not isinstance(name, str) or not isinstance(call_id, str):
+                    continue
+                if isinstance(args, dict):
+                    args = json.dumps(args, ensure_ascii=False)
+                if isinstance(args, str):
+                    tool_calls.append(
+                        ChatToolCall(id=call_id, name=name, arguments=args)
+                    )
+
+        return ChatCompletionResult(
+            content=content if isinstance(content, str) else None,
+            tool_calls=tool_calls,
+            raw_message=message,
+        )
+
+    async def chat(
+        self,
+        *,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+        tool_choice: str | dict[str, Any] | None = "auto",
+        temperature: float = 0.2,
+        max_tokens: int = 4096,
+    ) -> ChatCompletionResult:
+        url = f"{self._base_url}/chat/completions"
+        body: dict[str, Any] = {
+            "model": self._model,
+            "messages": messages,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "stream": False,
+        }
+        if tools:
+            body["tools"] = tools
+            if tool_choice is not None:
+                body["tool_choice"] = tool_choice
+        extra_body = _minimax_json_extra_body(self._model)
+        if extra_body:
+            body["extra_body"] = extra_body
+
+        headers = self._headers(self._api_key)
+        try:
+            async with httpx.AsyncClient(timeout=_DEFAULT_TIMEOUT) as client:
+                resp = await client.post(url, json=body, headers=headers)
+        except httpx.HTTPError as err:
+            raise LlmError(f"LLM 网络错误：{err}") from err
+
+        if resp.status_code == 401:
+            raise LlmError("LLM 鉴权失败，请检查 API Key。")
+        if resp.status_code >= 400:
+            detail = resp.text[:500] if resp.text else resp.reason_phrase
+            raise LlmError(f"LLM 请求失败（HTTP {resp.status_code}）：{detail}")
+
+        try:
+            data = resp.json()
+        except json.JSONDecodeError as err:
+            raise LlmError("LLM 响应不是有效 JSON。") from err
+
+        choices = data.get("choices")
+        if not isinstance(choices, list) or not choices:
+            raise LlmError("LLM 响应缺少 choices。")
+
+        message = choices[0].get("message") if isinstance(choices[0], dict) else None
+        if not isinstance(message, dict):
+            raise LlmError("LLM 响应缺少 message。")
+
+        return self._parse_chat_message(message)

@@ -3,6 +3,9 @@ import type {
   ContentFactoryCopyJson,
   ContentFactoryCoverStyle,
   ContentFactoryDraft,
+  CoverStyleAgentHistoryResponse,
+  CoverStyleAgentMessageResponse,
+  CoverStyleAgentStreamEvent,
   CoverStyleDesignAnalysis,
   CoverStyleRevisionRead,
   CoverStyleRevisionSummary,
@@ -403,6 +406,136 @@ export async function refineContentFactoryCoverStyle(
   return res.json()
 }
 
+export type StreamCoverStyleAgentOptions = {
+  signal?: AbortSignal
+  onEvent: (event: CoverStyleAgentStreamEvent) => void
+}
+
+export async function streamCoverStyleAgentMessages(
+  libraryId: number,
+  styleId: string,
+  body: { message: string; conversation_id?: string },
+  options: StreamCoverStyleAgentOptions
+): Promise<CoverStyleAgentMessageResponse> {
+  const res = await fetch(
+    plApiPath(
+      libraryId,
+      `/content-factory/cover-styles/${encodeURIComponent(styleId)}/agent/messages/stream`
+    ),
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/x-ndjson",
+      },
+      body: JSON.stringify(body),
+      signal: options.signal,
+    }
+  )
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    const detail = (err as { detail?: unknown }).detail
+    const message =
+      typeof detail === "string"
+        ? detail
+        : Array.isArray(detail)
+          ? detail
+              .map((item) =>
+                typeof item === "object" && item && "msg" in item
+                  ? String((item as { msg: unknown }).msg)
+                  : JSON.stringify(item)
+              )
+              .join("; ")
+          : res.statusText || `请求失败（${res.status}）`
+    throw new Error(message)
+  }
+  if (!res.body) {
+    throw new Error("无响应体")
+  }
+
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ""
+  let finalResult: CoverStyleAgentMessageResponse | null = null
+
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    const lines = buffer.split("\n")
+    buffer = lines.pop() ?? ""
+    for (const line of lines) {
+      const trimmed = line.trim()
+      if (!trimmed) continue
+      const event = JSON.parse(trimmed) as CoverStyleAgentStreamEvent
+      options.onEvent(event)
+      if (event.type === "done") {
+        finalResult = event
+      }
+      if (event.type === "error") {
+        throw new Error(event.detail)
+      }
+    }
+  }
+
+  const tail = buffer.trim()
+  if (tail) {
+    const event = JSON.parse(tail) as CoverStyleAgentStreamEvent
+    options.onEvent(event)
+    if (event.type === "done") {
+      finalResult = event
+    }
+    if (event.type === "error") {
+      throw new Error(event.detail)
+    }
+  }
+
+  if (!finalResult) {
+    throw new Error("Agent 未返回完成事件")
+  }
+  return finalResult
+}
+
+export async function fetchCoverStyleAgentMessages(
+  libraryId: number,
+  styleId: string
+): Promise<CoverStyleAgentHistoryResponse> {
+  const res = await fetch(
+    plApiPath(
+      libraryId,
+      `/content-factory/cover-styles/${encodeURIComponent(styleId)}/agent/messages`
+    )
+  )
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error((err as { detail?: string }).detail || res.statusText)
+  }
+  return res.json()
+}
+
+export async function refineCoverStyleViaAgent(
+  libraryId: number,
+  styleId: string,
+  body: { message: string; conversation_id?: string }
+): Promise<CoverStyleAgentMessageResponse> {
+  const res = await fetch(
+    plApiPath(
+      libraryId,
+      `/content-factory/cover-styles/${encodeURIComponent(styleId)}/agent/messages`
+    ),
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }
+  )
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error((err as { detail?: string }).detail || res.statusText)
+  }
+  return res.json()
+}
+
 export async function fetchContentFactoryCoverStyleRevisions(
   libraryId: number,
   styleId: string
@@ -443,6 +576,7 @@ export async function createContentFactoryCoverStyleRevision(
   styleId: string,
   body: {
     instruction: string
+    source?: "ai_refine" | "user_save" | "preview"
     design_analysis?: CoverStyleDesignAnalysis | null
     prompt_prefix: string
     prompt_template: string
@@ -526,9 +660,11 @@ export async function previewContentFactoryCoverStyle(
   body?: {
     size_preset_id?: string
     force?: boolean
+    /** false：只出图不写版本轨（AI 首次保存后由 user_save 记一条大点） */
+    record_revision?: boolean
   } & CoverStylePreviewPromptOverride
 ): Promise<{ style_id: string; example_image_url: string }> {
-  const { size_preset_id, force, ...promptFields } = body ?? {}
+  const { size_preset_id, force, record_revision, ...promptFields } = body ?? {}
   const hasPromptOverride = Object.values(promptFields).some((v) => v !== undefined)
   const res = await fetch(
     plApiPath(libraryId, `/content-factory/cover-styles/${encodeURIComponent(styleId)}/preview`),
@@ -538,6 +674,7 @@ export async function previewContentFactoryCoverStyle(
       body: JSON.stringify({
         size_preset_id,
         force,
+        ...(record_revision === undefined ? {} : { record_revision }),
         ...(hasPromptOverride ? promptFields : {}),
       }),
     }

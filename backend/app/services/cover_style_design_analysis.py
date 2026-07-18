@@ -128,3 +128,35 @@ def format_design_analysis_for_image_prompt(analysis: CoverStyleDesignAnalysis |
     if analysis.unique_memory_point.strip():
         parts.append(f"Distinctive cue: {analysis.unique_memory_point.strip()}.")
     return "Design analysis: " + " ".join(parts)
+
+
+def merge_design_analysis_dict(base: dict, patch: dict) -> dict:
+    """将 partial patch 深度合并到现有 design_analysis，避免 LLM 误传空 object 清空字段。"""
+    result = dict(base)
+    for key, value in patch.items():
+        if isinstance(value, dict) and isinstance(result.get(key), dict):
+            result[key] = merge_design_analysis_dict(result[key], value)
+        else:
+            result[key] = value
+    return result
+
+
+def prune_design_analysis_patch(raw: dict) -> dict:
+    """去掉 patch 中的空字符串、空 object、空数组，便于校验 LLM partial patch。"""
+    result: dict = {}
+    for key, value in raw.items():
+        if isinstance(value, dict):
+            nested = prune_design_analysis_patch(value)
+            if nested:
+                result[key] = nested
+        elif isinstance(value, list):
+            items = [str(item).strip() for item in value if str(item).strip()]
+            if items:
+                result[key] = items
+        elif isinstance(value, str):
+            text = value.strip()
+            if text:
+                result[key] = text
+        elif value is not None:
+            result[key] = value
+    return result

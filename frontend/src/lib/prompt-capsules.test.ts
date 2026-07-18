@@ -38,6 +38,26 @@ describe("splitPromptCapsules", () => {
       splitPromptCapsules("strict margins；极简编辑式，专业理性；信息密度中偏高"),
     ).toEqual(["strict margins", "极简编辑式", "专业理性", "信息密度中偏高"])
   })
+
+  it("splits Chinese enumeration comma 、", () => {
+    expect(
+      splitPromptCapsules(
+        "廉价蓝紫渐变背景、霓虹光线、模糊放射光效、3D 拟物图标、写实人物摄影",
+      ),
+    ).toEqual([
+      "廉价蓝紫渐变背景",
+      "霓虹光线",
+      "模糊放射光效",
+      "3D 拟物图标",
+      "写实人物摄影",
+    ])
+  })
+
+  it("splits Chinese period 。 between sentences", () => {
+    expect(
+      splitPromptCapsules("留白宽松但信息密度中等。设计语言融合 Editorial 排版与扁平插画"),
+    ).toEqual(["留白宽松但信息密度中等", "设计语言融合 Editorial 排版与扁平插画"])
+  })
 })
 
 describe("joinPromptCapsules", () => {

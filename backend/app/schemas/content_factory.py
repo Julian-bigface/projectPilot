@@ -221,7 +221,7 @@ class CoverStyleSaveParsedRequest(BaseModel):
 
 class CoverStyleRefinePromptTemplateRequest(BaseModel):
     prompt_template: str = Field(min_length=1)
-    instruction: str = Field(min_length=1, max_length=2000)
+    instruction: str = Field(min_length=1, max_length=500)
     prompt_prefix: str | None = None
 
 
@@ -230,7 +230,7 @@ class CoverStyleRefinePromptTemplateResponse(BaseModel):
 
 
 class CoverStyleRefineRequest(BaseModel):
-    instruction: str = Field(min_length=1, max_length=2000)
+    instruction: str = Field(min_length=1, max_length=500)
     label: str | None = None
     design_analysis: CoverStyleDesignAnalysis | None = None
     prompt_prefix: str = Field(min_length=1)
@@ -251,8 +251,43 @@ class CoverStyleRefineResponse(BaseModel):
     style_report: str = ""
 
 
+class CoverStyleAgentMessageRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=2000)
+    conversation_id: str | None = Field(default=None, max_length=64)
+
+
+class CoverStyleAgentStepSummary(BaseModel):
+    tool: str
+    ok: bool = True
+    skipped: bool = False
+    reason: str | None = None
+    error: str | None = None
+
+
+class CoverStyleAgentMessageResponse(BaseModel):
+    style: CoverStyleRead
+    reply: str
+    tools_applied: list[CoverStyleAgentStepSummary] = Field(default_factory=list)
+    events_added: list[int] = Field(default_factory=list)
+    conversation_id: str
+    current_state_diff: dict[str, list] = Field(default_factory=dict)
+
+
+class CoverStyleAgentHistoryMessage(BaseModel):
+    role: str
+    content: str
+    created_at: datetime | None = None
+
+
+class CoverStyleAgentHistoryResponse(BaseModel):
+    conversation_id: str
+    summary: str | None = None
+    items: list[CoverStyleAgentHistoryMessage] = Field(default_factory=list)
+
+
 class CoverStyleRevisionCreateRequest(BaseModel):
-    instruction: str = Field(min_length=1, max_length=2000)
+    instruction: str = Field(min_length=1, max_length=500)
+    source: str = Field(default="ai_refine", pattern="^(ai_refine|user_save|preview)$")
     design_analysis: CoverStyleDesignAnalysis | None = None
     prompt_prefix: str = Field(min_length=1)
     prompt_template: str = Field(min_length=1)
@@ -269,10 +304,22 @@ class CoverStyleRevisionSummary(BaseModel):
     instruction: str | None = None
     created_at: str
     example_image_url: str | None = None
+    event_type: str | None = None
+    reason: str | None = None
 
 
 class CoverStyleRevisionListResponse(BaseModel):
     items: list[CoverStyleRevisionSummary] = Field(default_factory=list)
+
+
+class CoverStyleRevisionSnapshotPayload(BaseModel):
+    design_analysis: CoverStyleDesignAnalysis | None = None
+    prompt_prefix: str = ""
+    prompt_template: str = ""
+    negative_prompt: str = ""
+    color_tokens: ColorTokensRead = Field(default_factory=ColorTokensRead)
+    font_tokens: FontTokensRead = Field(default_factory=FontTokensRead)
+    style_report: str | None = None
 
 
 class CoverStyleRevisionRead(BaseModel):
@@ -289,6 +336,10 @@ class CoverStyleRevisionRead(BaseModel):
     font_tokens: FontTokensRead = Field(default_factory=FontTokensRead)
     style_report: str | None = None
     example_image_url: str | None = None
+    event_type: str | None = None
+    reason: str | None = None
+    """ai_agent：展示态优先 after；若有 after 则 before_snapshot 为调整前。"""
+    before_snapshot: CoverStyleRevisionSnapshotPayload | None = None
 
 
 class CoverStylePreviewRequest(BaseModel):
@@ -296,6 +347,8 @@ class CoverStylePreviewRequest(BaseModel):
     size_preset_id: str = Field(default="xiaohongshu-34")
 
     force: bool = False
+    """为 false 时跳过版本轨写入（例如 AI 首次保存：出图后只写一条 user_save）。"""
+    record_revision: bool = True
 
     prompt_prefix: str | None = None
     prompt_template: str | None = None

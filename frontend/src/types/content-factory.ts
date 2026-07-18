@@ -83,7 +83,55 @@ export interface CoverStyleRevisionSummary {
   instruction?: string | null
   created_at: string
   example_image_url?: string | null
+  event_type?: string | null
+  reason?: string | null
 }
+
+export interface CoverStyleAgentStepSummary {
+  tool: string
+  ok: boolean
+  skipped?: boolean
+  reason?: string | null
+  error?: string | null
+}
+
+export interface CoverStyleAgentMessageResponse {
+  style: ContentFactoryCoverStyle
+  reply: string
+  tools_applied: CoverStyleAgentStepSummary[]
+  events_added: number[]
+  conversation_id: string
+  current_state_diff: Record<string, unknown[]>
+}
+
+export interface CoverStyleAgentHistoryMessage {
+  role: "user" | "assistant" | string
+  content: string
+  created_at?: string | null
+}
+
+export interface CoverStyleAgentHistoryResponse {
+  conversation_id: string
+  summary?: string | null
+  items: CoverStyleAgentHistoryMessage[]
+}
+
+export type CoverStyleAgentStreamEvent =
+  | { type: "status"; content: string }
+  | { type: "turn_start"; turn: number; max_turns: number }
+  | { type: "assistant_delta"; content: string }
+  | { type: "tool_call"; tool: string; reason?: string }
+  | {
+      type: "tool_result"
+      tool: string
+      ok: boolean
+      skipped?: boolean
+      reason?: string
+      error?: string
+    }
+  | { type: "reply"; content: string }
+  | ({ type: "done" } & CoverStyleAgentMessageResponse)
+  | { type: "error"; detail: string }
 
 export interface CoverStyleRevisionRead extends CoverStyleRevisionSummary {
   design_analysis?: CoverStyleDesignAnalysis | null
@@ -93,6 +141,16 @@ export interface CoverStyleRevisionRead extends CoverStyleRevisionSummary {
   color_tokens: ContentFactoryCoverStyle["color_tokens"]
   font_tokens: ContentFactoryCoverStyle["font_tokens"]
   style_report?: string | null
+  /** ai_agent：调整前快照；有值时顶层字段为 after */
+  before_snapshot?: {
+    design_analysis?: CoverStyleDesignAnalysis | null
+    prompt_prefix: string
+    prompt_template: string
+    negative_prompt: string
+    color_tokens: ContentFactoryCoverStyle["color_tokens"]
+    font_tokens: ContentFactoryCoverStyle["font_tokens"]
+    style_report?: string | null
+  } | null
 }
 
 export interface CoverStyleOption {

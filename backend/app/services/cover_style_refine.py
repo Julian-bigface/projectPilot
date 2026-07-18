@@ -36,14 +36,9 @@ _STYLE_PROMPT_PATH = (
 _REFINE_STYLE_MAX_TOKENS = 8192
 _REFINE_TEMPLATE_MAX_TOKENS = 4096
 
-_REQUIRED_PLACEHOLDERS = (
-    "{project_name}",
-    "{project_description}",
-    "{headline}",
-    "{cover_texts}",
-    "{highlight_tags}",
-    "{project_language}",
-    "{project_stars}",
+from app.services.cover_style_invariants import (
+    CoverStyleInvariantError,
+    validate_prompt_template_placeholders,
 )
 
 
@@ -75,10 +70,10 @@ def _load_style_prompt() -> str:
 
 
 def _validate_placeholders(template: str) -> None:
-    missing = [p for p in _REQUIRED_PLACEHOLDERS if p not in template]
-    if missing:
-        joined = ", ".join(missing)
-        raise CoverStyleGenerateError(f"修订后的模板缺少占位符：{joined}")
+    try:
+        validate_prompt_template_placeholders(template)
+    except CoverStyleInvariantError as err:
+        raise CoverStyleGenerateError(str(err)) from err
 
 
 async def refine_prompt_template(

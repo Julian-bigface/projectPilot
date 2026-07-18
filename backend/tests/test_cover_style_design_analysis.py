@@ -7,6 +7,8 @@ from app.services.cover_style_design_analysis import (
     TypographyStrategy,
     design_analysis_has_content,
     format_design_analysis_for_image_prompt,
+    merge_design_analysis_dict,
+    prune_design_analysis_patch,
 )
 from app.services.cover_style_presets import ColorTokens, CoverStylePreset, FontTokens
 from app.services.cover_prompt import build_cover_prompt
@@ -54,3 +56,36 @@ def test_build_cover_prompt_includes_design_analysis() -> None:
     built = build_cover_prompt(style_id="test", project=_Project(), body_json={}, style=style)
     assert "Swiss" in built.image_prompt
     assert "bold left stripe" in built.image_prompt
+
+
+def test_merge_design_analysis_dict_preserves_unpatched_fields() -> None:
+    base = CoverStyleDesignAnalysis(
+        design_system="Bento",
+        layout_system=LayoutSystem(structure="2x2 grid", alignment="center"),
+    ).model_dump()
+    merged = merge_design_analysis_dict(
+        base,
+        {"layout_system": {"alignment": "left aligned"}},
+    )
+    assert merged["design_system"] == "Bento"
+    assert merged["layout_system"]["structure"] == "2x2 grid"
+    assert merged["layout_system"]["alignment"] == "left aligned"
+
+
+def test_merge_design_analysis_dict_does_not_wipe_on_partial_empty_nested() -> None:
+    base = CoverStyleDesignAnalysis(
+        design_system="Editorial",
+        color_strategy=ColorStrategy(main_color="#3366FF", accent_color="#FF0000"),
+    ).model_dump()
+    merged = merge_design_analysis_dict(base, {"layout_system": {"structure": "wide cards"}})
+    assert merged["design_system"] == "Editorial"
+    assert merged["color_strategy"]["main_color"] == "#3366FF"
+    assert merged["layout_system"]["structure"] == "wide cards"
+
+
+def test_prune_design_analysis_patch_strips_empty_values() -> None:
+    assert prune_design_analysis_patch({}) == {}
+    assert prune_design_analysis_patch({"whitespace_usage": "", "layout_system": {}}) == {}
+    assert prune_design_analysis_patch(
+        {"layout_system": {"structure": "三行卡片", "alignment": ""}, "design_system": "Bento"}
+    ) == {"layout_system": {"structure": "三行卡片"}, "design_system": "Bento"}

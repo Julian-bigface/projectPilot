@@ -65,6 +65,11 @@ def _parse_json_object_candidate(text: str) -> dict | None:
             data = json.loads(candidate)
             if isinstance(data, dict):
                 return data
+            # 部分模型把 arguments 再包一层 JSON 字符串
+            if isinstance(data, str):
+                nested = _parse_json_object_candidate(data)
+                if nested is not None:
+                    return nested
         except json.JSONDecodeError:
             pass
         try:
@@ -76,6 +81,40 @@ def _parse_json_object_candidate(text: str) -> dict | None:
         except (SyntaxError, ValueError):
             pass
     return None
+
+
+def parse_tool_arguments(raw: str | dict | None) -> dict:
+    """解析 tool call arguments，容忍厂商常见 JSON 瑕疵。
+
+    支持：
+    - 已是 dict（部分兼容网关直接返回 object）
+    - 标准 JSON / 尾逗号 / 中文引号 / 未加引号 key
+    - Python 字面量（单引号、True/False/None）
+    - JS `undefined` → null
+    - 缺值 `: }` / `: ,` → `: null`
+    - 双重 JSON 字符串编码
+    """
+    if isinstance(raw, dict):
+        return raw
+    if raw is None:
+        raise ValueError("参数为空")
+    text = str(raw).strip()
+    if not text:
+        raise ValueError("参数为空")
+
+    text = strip_reasoning_blocks(strip_markdown_fence(text))
+    # 部分模型在 tool arguments 里写 JS undefined
+    text = re.sub(r"\bundefined\b", "null", text)
+    # Expecting value at colon：`{"design_analysis": }` / `{"x": , "y": 1}`
+    text = re.sub(r":\s*(?=[}\],])", ": null", text)
+
+    parsed = _parse_json_object_candidate(text)
+    if parsed is not None:
+        return parsed
+
+    # 截断提示，便于日志排查（避免把整段 prompt 打爆）
+    snippet = text[:120].replace("\n", "\\n")
+    raise ValueError(f"参数不是合法 JSON（开头：{snippet!r}）")
 
 
 def extract_first_json_object(text: str) -> dict:

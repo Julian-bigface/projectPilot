@@ -5,7 +5,9 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+import logging
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 
@@ -14,6 +16,8 @@ from app.services.llm.provider import LlmError
 
 # RootFlowAI 生图可能 30–150s；见 https://rootflowai.com/docs/guide/image-generation
 _DEFAULT_TIMEOUT = httpx.Timeout(900.0, connect=30.0)
+_DOWNLOAD_HEADERS = {"User-Agent": "ProjectPilot/1.0 (cover-style example image)"}
+_logger = logging.getLogger(__name__)
 
 _IMAGE_TEST_PROMPT = (
     "Minimal 3:4 vertical promo poster test, dark background, "
@@ -33,34 +37,90 @@ def _is_gpt_image_model(model: str) -> bool:
     return "gpt-image" in model.lower()
 
 
+def _format_httpx_error(err: BaseException) -> str:
+    """httpx 部分错误（如空 ProxyError/ConnectError）str() 为空，需补类型名。"""
+    msg = str(err).strip()
+    name = type(err).__name__
+    if msg:
+        return f"{name}: {msg}"
+    cause = err.__cause__ or err.__context__
+    if cause is not None:
+        cause_msg = str(cause).strip()
+        if cause_msg:
+            return f"{name}: {type(cause).__name__}: {cause_msg}"
+        return f"{name}: {type(cause).__name__}"
+    if err.args:
+        joined = "; ".join(str(a).strip() for a in err.args if str(a).strip())
+        if joined:
+            return f"{name}: {joined}"
+    return name
+
+
+def _url_host(url: str) -> str:
+    try:
+        return urlparse(url).netloc or "?"
+    except Exception:
+        return "?"
+
+
 def _build_request_body(
     *,
     model: str,
     prompt: str,
     size: str,
+    response_format: str | None = "b64_json",
 ) -> dict[str, Any]:
-    """按 RootFlowAI 图像 API 构造请求体（size 比例/像素，默认返回 url）。"""
+    """按 RootFlowAI 图像 API 构造请求体（size 比例/像素）。
+
+    优先请求 b64_json，避免二次下载 CDN（部分网络下代理/SSL 会失败）。
+    """
     body: dict[str, Any] = {
         "model": model,
         "prompt": prompt,
         "n": 1,
         "size": size,
     }
+    if response_format:
+        body["response_format"] = response_format
     if _is_gpt_image_model(model):
         body["quality"] = "high"
     return body
 
 
 async def _download_image_url(client: httpx.AsyncClient, url: str) -> bytes:
+    host = _url_host(url)
+
+    async def _get(c: httpx.AsyncClient) -> httpx.Response:
+        return await c.get(url, headers=_DOWNLOAD_HEADERS)
+
     try:
-        resp = await client.get(url)
+        resp = await _get(client)
     except httpx.HTTPError as err:
-        raise ImageProviderError(f"下载生图 URL 失败：{err}") from err
+        # 系统代理常导致 CDN SSL/连接失败（str(err) 可能为空）；直连重试一次。
+        _logger.warning(
+            "download image url via default client failed host=%s err=%s; retry trust_env=False",
+            host,
+            _format_httpx_error(err),
+        )
+        try:
+            async with httpx.AsyncClient(
+                timeout=_DEFAULT_TIMEOUT,
+                follow_redirects=True,
+                trust_env=False,
+            ) as direct:
+                resp = await _get(direct)
+        except httpx.HTTPError as err2:
+            raise ImageProviderError(
+                f"下载生图 URL 失败（{host}）：{_format_httpx_error(err2)}"
+            ) from err2
+
     if resp.status_code >= 400:
-        raise ImageProviderError(f"下载生图 URL 失败（HTTP {resp.status_code}）。")
+        raise ImageProviderError(
+            f"下载生图 URL 失败（{host}，HTTP {resp.status_code}）。"
+        )
     content = resp.content
     if not content:
-        raise ImageProviderError("生图 URL 返回空内容。")
+        raise ImageProviderError(f"生图 URL 返回空内容（{host}）。")
     return content
 
 
@@ -103,6 +163,15 @@ async def generate_image_bytes(
     try:
         async with httpx.AsyncClient(timeout=_DEFAULT_TIMEOUT, follow_redirects=True) as client:
             resp = await client.post(url, json=body, headers=headers)
+            # 部分中转站不支持 response_format=b64_json，回退默认（通常返回 url）。
+            if (
+                resp.status_code >= 400
+                and "response_format" in body
+                and resp.status_code != 401
+            ):
+                body_retry = {k: v for k, v in body.items() if k != "response_format"}
+                resp = await client.post(url, json=body_retry, headers=headers)
+
             if resp.status_code == 401:
                 raise ImageProviderError("生图鉴权失败，请检查 API Key。")
             if resp.status_code >= 400:
@@ -138,7 +207,7 @@ async def generate_image_bytes(
     except ImageProviderError:
         raise
     except httpx.HTTPError as err:
-        raise ImageProviderError(f"生图网络错误：{err}") from err
+        raise ImageProviderError(f"生图网络错误：{_format_httpx_error(err)}") from err
 
 
 async def probe_image_connection(

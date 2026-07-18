@@ -13,7 +13,7 @@ use tauri_plugin_shell::process::CommandChild;
 use tauri_plugin_shell::ShellExt;
 
 const DESKTOP_PORT: u16 = 38472;
-const DEV_VITE_PORT: u16 = 5173;
+const DEV_VITE_PORT: u16 = 5273;
 /// PyInstaller onefile sidecar can be slow on first launch.
 const HEALTH_TIMEOUT_SECS: u64 = 120;
 
@@ -245,10 +245,10 @@ pub fn run() {
         let url = if cfg!(debug_assertions) {
           append_startup_log(
             &app_data_root().join("logs"),
-            "debug: opening http://localhost:5173 (start uvicorn separately)",
+            "debug: opening http://localhost:5273 (start uvicorn separately)",
           );
           WebviewUrl::External(
-            url::Url::parse("http://localhost:5173").map_err(|e| e.to_string())?,
+            url::Url::parse("http://localhost:5273").map_err(|e| e.to_string())?,
           )
         } else {
           let data_root = app_data_root();

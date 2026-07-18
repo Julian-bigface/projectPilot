@@ -350,6 +350,12 @@ async def init_db() -> None:
         await conn.run_sync(_migrate_sqlite_cover_styles_reference_image_path)
         await conn.run_sync(_migrate_sqlite_cover_styles_design_analysis)
         await conn.run_sync(_migrate_sqlite_cover_style_revisions)
+        await conn.run_sync(_migrate_sqlite_cover_style_revisions_agent_fields)
+        await conn.run_sync(_migrate_sqlite_cover_style_revisions_unique_index)
+        await conn.run_sync(_migrate_sqlite_cover_style_conversations)
+        await conn.run_sync(_migrate_sqlite_cover_style_conversations_unique_style)
+        await conn.run_sync(_migrate_sqlite_cover_style_conversations_summary_failure_streak)
+        await conn.run_sync(_migrate_sqlite_cover_style_conversation_messages)
 
 
 def _migrate_sqlite_discovery_cache_tables(sync_conn) -> None:
@@ -578,8 +584,209 @@ def _migrate_sqlite_cover_style_revisions(sync_conn) -> None:
     )
     sync_conn.execute(
         text(
-            "CREATE INDEX IF NOT EXISTS ix_cover_style_revisions_style_index "
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_cover_style_revisions_style_index "
             "ON content_factory_cover_style_revisions (style_id, revision_index)"
+        )
+    )
+
+
+def _migrate_sqlite_cover_style_revisions_agent_fields(sync_conn) -> None:
+    from sqlalchemy import inspect, text
+
+    insp = inspect(sync_conn)
+    if not insp.has_table("content_factory_cover_style_revisions"):
+        return
+    columns = {col["name"] for col in insp.get_columns("content_factory_cover_style_revisions")}
+    additions = [
+        ("event_type", "VARCHAR(64)"),
+        ("event_version", "INTEGER NOT NULL DEFAULT 1"),
+        ("aggregate_version", "INTEGER NOT NULL DEFAULT 0"),
+        ("correlation_id", "VARCHAR(64)"),
+        ("conversation_id", "VARCHAR(64)"),
+        ("before_snapshot_json", "JSON"),
+        ("after_snapshot_json", "JSON"),
+        ("reason", "VARCHAR(500)"),
+        ("actor", "VARCHAR(32)"),
+    ]
+    for name, col_type in additions:
+        if name in columns:
+            continue
+        sync_conn.execute(
+            text(
+                f"ALTER TABLE content_factory_cover_style_revisions "
+                f"ADD COLUMN {name} {col_type}"
+            )
+        )
+    sync_conn.execute(
+        text(
+            "CREATE INDEX IF NOT EXISTS ix_revisions_style_aggregate_version "
+            "ON content_factory_cover_style_revisions (style_id, aggregate_version)"
+        )
+    )
+    sync_conn.execute(
+        text(
+            "CREATE INDEX IF NOT EXISTS ix_revisions_correlation_id "
+            "ON content_factory_cover_style_revisions (correlation_id)"
+        )
+    )
+
+
+def _migrate_sqlite_cover_style_revisions_unique_index(sync_conn) -> None:
+    """Deduplicate (style_id, revision_index) then enforce UNIQUE."""
+    from sqlalchemy import inspect, text
+
+    insp = inspect(sync_conn)
+    if not insp.has_table("content_factory_cover_style_revisions"):
+        return
+
+    existing = {idx["name"] for idx in insp.get_indexes("content_factory_cover_style_revisions")}
+    if "uq_cover_style_revisions_style_index" in existing:
+        return
+
+    # Renumber per style by id so any duplicate (style_id, revision_index) is removed.
+    style_ids = [
+        row[0]
+        for row in sync_conn.execute(
+            text(
+                "SELECT DISTINCT style_id FROM content_factory_cover_style_revisions "
+                "ORDER BY style_id"
+            )
+        ).fetchall()
+    ]
+    for style_id in style_ids:
+        rows = sync_conn.execute(
+            text(
+                "SELECT id FROM content_factory_cover_style_revisions "
+                "WHERE style_id = :style_id ORDER BY id ASC"
+            ),
+            {"style_id": style_id},
+        ).fetchall()
+        for new_index, (row_id,) in enumerate(rows, start=1):
+            sync_conn.execute(
+                text(
+                    "UPDATE content_factory_cover_style_revisions "
+                    "SET revision_index = :revision_index WHERE id = :id"
+                ),
+                {"revision_index": new_index, "id": row_id},
+            )
+
+    if "ix_cover_style_revisions_style_index" in existing:
+        sync_conn.execute(text("DROP INDEX IF EXISTS ix_cover_style_revisions_style_index"))
+
+    sync_conn.execute(
+        text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_cover_style_revisions_style_index "
+            "ON content_factory_cover_style_revisions (style_id, revision_index)"
+        )
+    )
+
+
+def _migrate_sqlite_cover_style_conversations(sync_conn) -> None:
+    from sqlalchemy import inspect, text
+
+    insp = inspect(sync_conn)
+    if insp.has_table("content_factory_cover_style_conversations"):
+        return
+    sync_conn.execute(
+        text(
+            "CREATE TABLE content_factory_cover_style_conversations ("
+            "id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "
+            "conversation_id VARCHAR(64) NOT NULL UNIQUE, "
+            "style_id VARCHAR(64) NOT NULL, "
+            "project_library_id INTEGER NOT NULL, "
+            "title VARCHAR(256), "
+            "summary TEXT, "
+            "summary_updated_at DATETIME, "
+            "summary_through_version INTEGER NOT NULL DEFAULT 0, "
+            "summary_failure_streak INTEGER NOT NULL DEFAULT 0, "
+            "created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL, "
+            "updated_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL"
+            ")"
+        )
+    )
+    sync_conn.execute(
+        text(
+            "CREATE INDEX IF NOT EXISTS ix_conversations_style_updated "
+            "ON content_factory_cover_style_conversations (style_id, updated_at DESC)"
+        )
+    )
+
+
+def _migrate_sqlite_cover_style_conversations_unique_style(sync_conn) -> None:
+    """Keep one conversation per style_id (latest updated_at) and add UNIQUE(style_id)."""
+    from sqlalchemy import inspect, text
+
+    insp = inspect(sync_conn)
+    if not insp.has_table("content_factory_cover_style_conversations"):
+        return
+
+    sync_conn.execute(
+        text(
+            "DELETE FROM content_factory_cover_style_conversations AS t1 "
+            "WHERE EXISTS ("
+            "  SELECT 1 FROM content_factory_cover_style_conversations AS t2 "
+            "  WHERE t2.style_id = t1.style_id "
+            "    AND ("
+            "      t2.updated_at > t1.updated_at "
+            "      OR (t2.updated_at = t1.updated_at AND t2.id > t1.id)"
+            "    )"
+            ")"
+        )
+    )
+    sync_conn.execute(
+        text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_cover_style_conversations_style_id "
+            "ON content_factory_cover_style_conversations (style_id)"
+        )
+    )
+
+
+def _migrate_sqlite_cover_style_conversations_summary_failure_streak(sync_conn) -> None:
+    from sqlalchemy import inspect, text
+
+    insp = inspect(sync_conn)
+    if not insp.has_table("content_factory_cover_style_conversations"):
+        return
+    columns = {
+        col["name"] for col in insp.get_columns("content_factory_cover_style_conversations")
+    }
+    if "summary_failure_streak" in columns:
+        return
+    sync_conn.execute(
+        text(
+            "ALTER TABLE content_factory_cover_style_conversations "
+            "ADD COLUMN summary_failure_streak INTEGER NOT NULL DEFAULT 0"
+        )
+    )
+
+
+def _migrate_sqlite_cover_style_conversation_messages(sync_conn) -> None:
+    from sqlalchemy import inspect, text
+
+    insp = inspect(sync_conn)
+    if insp.has_table("content_factory_cover_style_conversation_messages"):
+        return
+    sync_conn.execute(
+        text(
+            "CREATE TABLE content_factory_cover_style_conversation_messages ("
+            "id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "
+            "conversation_id VARCHAR(64) NOT NULL, "
+            "role VARCHAR(16) NOT NULL, "
+            "content TEXT NOT NULL, "
+            "created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL"
+            ")"
+        )
+    )
+    sync_conn.execute(
+        text(
+            "CREATE INDEX IF NOT EXISTS ix_cover_style_conv_messages_conversation_id "
+            "ON content_factory_cover_style_conversation_messages (conversation_id)"
+        )
+    )
+    sync_conn.execute(
+        text(
+            "CREATE INDEX IF NOT EXISTS ix_cover_style_conv_messages_conv_created "
+            "ON content_factory_cover_style_conversation_messages (conversation_id, created_at)"
         )
     )
 

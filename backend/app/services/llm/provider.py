@@ -1,8 +1,22 @@
 from __future__ import annotations
 
-from typing import Protocol
-
 from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+from typing import Any, Protocol
+
+
+@dataclass(frozen=True)
+class ChatToolCall:
+    id: str
+    name: str
+    arguments: str
+
+
+@dataclass
+class ChatCompletionResult:
+    content: str | None
+    tool_calls: list[ChatToolCall] = field(default_factory=list)
+    raw_message: dict[str, Any] | None = None
 
 
 class LlmProvider(Protocol):
@@ -31,6 +45,18 @@ class LlmProvider(Protocol):
         user_images: list[tuple[bytes, str]] | None = None,
     ) -> AsyncIterator[str]:
         """流式返回 assistant 文本增量。"""
+        ...
+
+    async def chat(
+        self,
+        *,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+        tool_choice: str | dict[str, Any] | None = "auto",
+        temperature: float = 0.2,
+        max_tokens: int = 4096,
+    ) -> ChatCompletionResult:
+        """多轮 messages + 可选 tools（function calling）。"""
         ...
 
 

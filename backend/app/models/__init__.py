@@ -8,6 +8,10 @@ from app.models.content_factory_cover_style import (
     ContentFactoryStyleHidden,
 )
 from app.models.content_factory_cover_style_revision import ContentFactoryCoverStyleRevision
+from app.models.content_factory_cover_style_conversation import ContentFactoryCoverStyleConversation
+from app.models.content_factory_cover_style_conversation_message import (
+    ContentFactoryCoverStyleConversationMessage,
+)
 from app.models.folder import Folder
 from app.models.project import Project
 from app.models.project_library import ProjectLibrary
@@ -18,6 +22,8 @@ __all__ = [
     "Base",
     "ContentFactoryCoverStyle",
     "ContentFactoryCoverStyleRevision",
+    "ContentFactoryCoverStyleConversation",
+    "ContentFactoryCoverStyleConversationMessage",
     "ContentFactoryDraft",
     "ContentFactoryStyleHidden",
     "Folder",

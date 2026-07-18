@@ -117,7 +117,7 @@ npm install
 npm run dev
 ```
 
-打开浏览器访问 [http://localhost:5173](http://localhost:5173)，后端 API 文档在 [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)。
+打开浏览器访问 [http://localhost:5273](http://localhost:5273)（开发服务器默认端口；若被占用会自动顺延），后端 API 文档在 [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)。
 
 ## 🏛️ Architecture
 

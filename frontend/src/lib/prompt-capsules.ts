@@ -1,7 +1,9 @@
 /** 画面前缀 / 负向提示词胶囊：按分隔符拆条与合并。 */
 
-const CAPSULE_CHUNK_SPLIT = /[；;]\s*/
-const CAPSULE_SEGMENT_SPLIT = /[,，]\s*/
+/** 较强分句：分号、中文句号 */
+const CAPSULE_CHUNK_SPLIT = /[；;。]\s*/
+/** 并列条目：英文/中文逗号、顿号 */
+const CAPSULE_SEGMENT_SPLIT = /[,，、]\s*/
 
 function splitPromptCapsuleChunk(chunk: string): string[] {
   return chunk

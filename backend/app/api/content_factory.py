@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import UTC, datetime
 
@@ -29,11 +30,17 @@ from app.schemas.content_factory import (
     CoverStyleReferenceUploadResponse,
     CoverStyleRefinePromptTemplateRequest,
     CoverStyleRefinePromptTemplateResponse,
+    CoverStyleAgentHistoryMessage,
+    CoverStyleAgentHistoryResponse,
+    CoverStyleAgentMessageRequest,
+    CoverStyleAgentMessageResponse,
+    CoverStyleAgentStepSummary,
     CoverStyleRefineRequest,
     CoverStyleRefineResponse,
     CoverStyleRevisionCreateRequest,
     CoverStyleRevisionListResponse,
     CoverStyleRevisionRead,
+    CoverStyleRevisionSnapshotPayload,
     CoverStyleRevisionSummary,
     CoverStyleSaveParsedRequest,
     CoverStyleWrite,
@@ -72,6 +79,15 @@ from app.services.cover_style_store import (
     set_builtin_hidden,
     update_style,
 )
+from app.services.cover_style_agent import (
+    CoverStyleAgentError,
+    iter_cover_style_agent_stream,
+    refine_cover_style_via_agent,
+)
+from app.services.cover_style_conversation import (
+    get_or_create_conversation,
+    load_messages_for_ui,
+)
 from app.services.cover_style_refine import refine_cover_style, refine_prompt_template
 from app.services.cover_style_revision import (
     CoverStyleRevisionError,
@@ -79,11 +95,14 @@ from app.services.cover_style_revision import (
     create_revision_after_ai_refine,
     delete_revision,
     get_revision,
+    latest_preview_revision,
     list_revisions,
+    refresh_revision_example_image,
     revision_created_at_iso,
     revision_snapshot_from_row,
+    snapshot_template_equal,
 )
-from app.services.cover_style_design_analysis import CoverStyleDesignAnalysis
+from app.services.cover_style_design_analysis import CoverStyleDesignAnalysis, parse_design_analysis
 from app.services.cover_style_generate import (
     CoverStyleGenerateError,
     GeneratedCoverStylePayload,
@@ -93,6 +112,7 @@ from app.services.cover_style_generate import (
 )
 from app.services.cover_style_example_image import (
     CoverStyleExampleError,
+    apply_style_prompt_override,
     generate_style_example_image,
 )
 from app.services.cover_style_presets import ColorTokens, CoverStylePreset, FontTokens, is_builtin_style_id
@@ -503,6 +523,22 @@ def _revision_to_summary(
         instruction=row.instruction,
         created_at=revision_created_at_iso(row),
         example_image_url=example_url,
+        event_type=getattr(row, "event_type", None),
+        reason=getattr(row, "reason", None),
+    )
+
+
+def _snapshot_payload_from_revision_snapshot(
+    snapshot: CoverStyleRevisionSnapshot,
+) -> CoverStyleRevisionSnapshotPayload:
+    return CoverStyleRevisionSnapshotPayload(
+        design_analysis=snapshot.design_analysis,
+        prompt_prefix=snapshot.prompt_prefix,
+        prompt_template=snapshot.prompt_template,
+        negative_prompt=snapshot.negative_prompt,
+        color_tokens=ColorTokensRead.model_validate(snapshot.color_tokens.model_dump()),
+        font_tokens=FontTokensRead.model_validate(snapshot.font_tokens.model_dump()),
+        style_report=snapshot.style_report,
     )
 
 
@@ -513,7 +549,18 @@ def _revision_to_read(
     style_id: str,
     cache_bust: int | None = None,
 ) -> CoverStyleRevisionRead:
-    snapshot = revision_snapshot_from_row(row)
+    before_snapshot = revision_snapshot_from_row(row)
+    after_raw = getattr(row, "after_snapshot_json", None)
+    after_snapshot: CoverStyleRevisionSnapshot | None = None
+    if isinstance(after_raw, dict) and after_raw:
+        after_snapshot = CoverStyleRevisionSnapshot.from_json(after_raw)
+
+    # ai_agent：面板展示优先 after；其余 revision 仍用 snapshot_json
+    view = after_snapshot or before_snapshot
+    before_payload = (
+        _snapshot_payload_from_revision_snapshot(before_snapshot) if after_snapshot else None
+    )
+
     example_url: str | None = None
     if row.example_image_path:
         bust = cache_bust if cache_bust is not None else int(_utcnow().timestamp())
@@ -527,14 +574,17 @@ def _revision_to_read(
         source=row.source,
         instruction=row.instruction,
         created_at=revision_created_at_iso(row),
-        design_analysis=snapshot.design_analysis,
-        prompt_prefix=snapshot.prompt_prefix,
-        prompt_template=snapshot.prompt_template,
-        negative_prompt=snapshot.negative_prompt,
-        color_tokens=ColorTokensRead.model_validate(snapshot.color_tokens.model_dump()),
-        font_tokens=FontTokensRead.model_validate(snapshot.font_tokens.model_dump()),
-        style_report=snapshot.style_report,
+        design_analysis=view.design_analysis,
+        prompt_prefix=view.prompt_prefix,
+        prompt_template=view.prompt_template,
+        negative_prompt=view.negative_prompt,
+        color_tokens=ColorTokensRead.model_validate(view.color_tokens.model_dump()),
+        font_tokens=FontTokensRead.model_validate(view.font_tokens.model_dump()),
+        style_report=view.style_report,
         example_image_url=example_url,
+        event_type=getattr(row, "event_type", None),
+        reason=getattr(row, "reason", None),
+        before_snapshot=before_payload,
     )
 
 
@@ -584,6 +634,46 @@ def _style_to_read(
         font_tokens=FontTokensRead.model_validate(preset.font_tokens.model_dump()),
         style_report=resolved.style_report,
         design_analysis=resolved.design_analysis,
+        example_image_url=example_url,
+        reference_image_url=reference_url,
+        fork_from_style_id=resolved.fork_from_style_id,
+        hidden=resolved.hidden,
+        is_deletable=resolved.is_deletable,
+        created_at=resolved.created_at,
+    )
+
+
+def _style_read_from_proposed_snapshot(
+    resolved,
+    proposed: dict,
+    *,
+    library_id: int,
+    cache_bust: int | None = None,
+) -> CoverStyleRead:
+    """Agent B2：metadata 来自 DB，可编辑字段来自 proposed snapshot。"""
+    preset = resolved.preset
+    example_url: str | None = None
+    reference_url: str | None = None
+    if resolved.example_image_path:
+        bust = cache_bust if cache_bust is not None else int(_utcnow().timestamp())
+        example_url = f"{_style_example_api_path(library_id=library_id, style_id=preset.id)}?t={bust}"
+    if resolved.reference_image_path:
+        bust = cache_bust if cache_bust is not None else int(_utcnow().timestamp())
+        reference_url = (
+            f"{_style_reference_api_path(library_id=library_id, style_id=preset.id)}?t={bust}"
+        )
+    style_report = proposed.get("style_report") or None
+    return CoverStyleRead(
+        id=preset.id,
+        label=proposed["label"],
+        source=preset.source,
+        prompt_prefix=proposed["prompt_prefix"],
+        prompt_template=proposed["prompt_template"],
+        negative_prompt=proposed["negative_prompt"],
+        color_tokens=ColorTokensRead.model_validate(proposed["color_tokens"]),
+        font_tokens=FontTokensRead.model_validate(proposed["font_tokens"]),
+        style_report=style_report if style_report else None,
+        design_analysis=parse_design_analysis(proposed.get("design_analysis")),
         example_image_url=example_url,
         reference_image_url=reference_url,
         fork_from_style_id=resolved.fork_from_style_id,
@@ -734,6 +824,175 @@ async def post_refine_cover_style(
     )
 
 
+@router.post(
+    "/cover-styles/{style_id}/agent/messages",
+    response_model=CoverStyleAgentMessageResponse,
+)
+async def post_cover_style_agent_message(
+    style_id: str,
+    body: CoverStyleAgentMessageRequest,
+    db: AsyncSession = Depends(get_db),
+    library: ProjectLibrary = Depends(get_project_library),
+) -> CoverStyleAgentMessageResponse:
+    try:
+        result = await refine_cover_style_via_agent(
+            db,
+            style_id=style_id,
+            library_id=library.id,
+            user_message=body.message,
+            conversation_id=body.conversation_id,
+        )
+        await db.commit()
+    except CoverStyleAgentError as err:
+        # Agent may have persisted failure user/assistant messages — keep them.
+        await db.commit()
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(err)) from err
+
+    resolved = await resolve_style(db, library_id=library.id, style_id=style_id)
+    if resolved is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="风格不存在")
+
+    cache_bust = int(_utcnow().timestamp())
+    tools_applied = [
+        CoverStyleAgentStepSummary(
+            tool=str(item.get("tool", "")),
+            ok=bool(item.get("ok", False)),
+            skipped=bool(item.get("skipped", False)),
+            reason=item.get("reason"),
+            error=item.get("error"),
+        )
+        for item in result["tools_applied"]
+    ]
+    return CoverStyleAgentMessageResponse(
+        style=_style_read_from_proposed_snapshot(
+            resolved,
+            result["proposed_style"],
+            library_id=library.id,
+            cache_bust=cache_bust,
+        ),
+        reply=result["reply"],
+        tools_applied=tools_applied,
+        events_added=list(result.get("events_added") or []),
+        conversation_id=result["conversation_id"],
+        current_state_diff=result["current_state_diff"],
+    )
+
+
+@router.post(
+    "/cover-styles/{style_id}/agent/messages/stream",
+)
+async def post_cover_style_agent_message_stream(
+    style_id: str,
+    body: CoverStyleAgentMessageRequest,
+    db: AsyncSession = Depends(get_db),
+    library: ProjectLibrary = Depends(get_project_library),
+) -> StreamingResponse:
+    """NDJSON 流式 Agent：turn_start / tool_call / tool_result / reply / done。"""
+
+    async def generate():
+        try:
+            async for event in iter_cover_style_agent_stream(
+                db,
+                style_id=style_id,
+                library_id=library.id,
+                user_message=body.message,
+                conversation_id=body.conversation_id,
+            ):
+                if event.get("type") == "done":
+                    await db.commit()
+                    resolved = await resolve_style(db, library_id=library.id, style_id=style_id)
+                    if resolved is not None:
+                        cache_bust = int(_utcnow().timestamp())
+                        tools_applied = [
+                            CoverStyleAgentStepSummary(
+                                tool=str(item.get("tool", "")),
+                                ok=bool(item.get("ok", False)),
+                                skipped=bool(item.get("skipped", False)),
+                                reason=item.get("reason"),
+                                error=item.get("error"),
+                            )
+                            for item in event.get("tools_applied", [])
+                        ]
+                        proposed = event.get("proposed_style") or {}
+                        event = {
+                            **event,
+                            "style": _style_read_from_proposed_snapshot(
+                                resolved,
+                                proposed,
+                                library_id=library.id,
+                                cache_bust=cache_bust,
+                            ).model_dump(mode="json"),
+                            "tools_applied": [t.model_dump() for t in tools_applied],
+                            "events_added": list(event.get("events_added") or []),
+                        }
+                yield (json.dumps(event, ensure_ascii=False) + "\n").encode("utf-8")
+                await asyncio.sleep(0)
+        except CoverStyleAgentError as err:
+            # Agent may have persisted failure user/assistant messages — keep them.
+            try:
+                await db.commit()
+            except Exception:
+                await db.rollback()
+            yield (
+                json.dumps({"type": "error", "detail": str(err)}, ensure_ascii=False) + "\n"
+            ).encode("utf-8")
+
+    return StreamingResponse(
+        generate(),
+        media_type="application/x-ndjson",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "X-Accel-Buffering": "no",
+            "Connection": "keep-alive",
+        },
+    )
+
+
+@router.get(
+    "/cover-styles/{style_id}/agent/messages",
+    response_model=CoverStyleAgentHistoryResponse,
+)
+async def get_cover_style_agent_messages(
+    style_id: str,
+    db: AsyncSession = Depends(get_db),
+    library: ProjectLibrary = Depends(get_project_library),
+) -> CoverStyleAgentHistoryResponse:
+    """Load the unique conversation + recent messages for this style (UI hydrate)."""
+    if is_builtin_style_id(style_id):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="内置风格不支持 Agent 会话。",
+        )
+    row = await get_style_row(db, style_id=style_id)
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="风格不存在")
+
+    try:
+        conv_id, conversation = await get_or_create_conversation(
+            db,
+            style_id=style_id,
+            library_id=library.id,
+            conversation_id=None,
+        )
+    except ValueError as err:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(err)) from err
+
+    items = await load_messages_for_ui(db, conversation_id=conv_id)
+    await db.commit()
+    return CoverStyleAgentHistoryResponse(
+        conversation_id=conv_id,
+        summary=conversation.summary,
+        items=[
+            CoverStyleAgentHistoryMessage(
+                role=m.role,
+                content=m.content,
+                created_at=m.created_at,
+            )
+            for m in items
+        ],
+    )
+
+
 @router.get(
     "/cover-styles/{style_id}/revisions",
     response_model=CoverStyleRevisionListResponse,
@@ -802,6 +1061,7 @@ async def post_cover_style_revision(
             style_id=style_id,
             instruction=body.instruction,
             snapshot=snapshot,
+            source=body.source,
         )
         await db.commit()
         await db.refresh(row)
@@ -1136,6 +1396,35 @@ async def post_cover_style_preview(
     if resolved is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="风格不存在")
     try:
+        color_override = (
+            ColorTokens.model_validate(body.color_tokens.model_dump())
+            if body.color_tokens is not None
+            else None
+        )
+        font_override = (
+            FontTokens.model_validate(body.font_tokens.model_dump())
+            if body.font_tokens is not None
+            else None
+        )
+        effective = apply_style_prompt_override(
+            resolved.preset,
+            prompt_prefix=body.prompt_prefix,
+            prompt_template=body.prompt_template,
+            negative_prompt=body.negative_prompt,
+            design_analysis=body.design_analysis,
+            color_tokens=color_override,
+            font_tokens=font_override,
+        )
+        snapshot = CoverStyleRevisionSnapshot(
+            design_analysis=effective.design_analysis,
+            prompt_prefix=effective.prompt_prefix,
+            prompt_template=effective.prompt_template,
+            negative_prompt=effective.negative_prompt,
+            color_tokens=effective.color_tokens,
+            font_tokens=effective.font_tokens,
+            style_report=(resolved.style_report or "").strip() or None,
+        )
+        # 先出图，再写/刷新版本轨，确保 revision 克隆到的是新图。
         await generate_style_example_image(
             db,
             library_id=library.id,
@@ -1146,21 +1435,39 @@ async def post_cover_style_preview(
             prompt_template=body.prompt_template,
             negative_prompt=body.negative_prompt,
             design_analysis=body.design_analysis,
-            color_tokens=(
-                ColorTokens.model_validate(body.color_tokens.model_dump())
-                if body.color_tokens is not None
-                else None
-            ),
-            font_tokens=(
-                FontTokens.model_validate(body.font_tokens.model_dump())
-                if body.font_tokens is not None
-                else None
-            ),
+            color_tokens=color_override,
+            font_tokens=font_override,
         )
+        if body.record_revision:
+            # 只相对「最近一次生成大点」比较：中间夹了 user_save 也不应挡住新世代。
+            latest_gen = await latest_preview_revision(db, style_id=style_id)
+            if latest_gen is not None and snapshot_template_equal(
+                revision_snapshot_from_row(latest_gen), snapshot
+            ):
+                await refresh_revision_example_image(
+                    db,
+                    library_id=library.id,
+                    style_id=style_id,
+                    revision=latest_gen,
+                )
+            else:
+                await create_revision_after_ai_refine(
+                    db,
+                    library_id=library.id,
+                    style_id=style_id,
+                    instruction="生成示例图",
+                    snapshot=snapshot,
+                    source="preview",
+                )
         await db.commit()
     except CoverStyleExampleError as err:
         raise HTTPException(
             status_code=status.HTTP_424_FAILED_DEPENDENCY,
+            detail=str(err),
+        ) from err
+    except CoverStyleRevisionError as err:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(err),
         ) from err
 

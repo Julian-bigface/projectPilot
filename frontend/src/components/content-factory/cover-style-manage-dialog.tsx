@@ -1,6 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   ArrowUpToLine,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Eye,
   EyeOff,
@@ -36,9 +38,12 @@ import { Label } from "@/components/ui/label"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
-import { CoverStyleAiRefineButton } from "@/components/content-factory/cover-style-ai-refine-button"
+import { TooltipProvider } from "@/components/ui/tooltip"
+import { CoverStyleAgentPanel } from "@/components/content-factory/cover-style-agent-panel"
 import { CoverStyleRevisionRail } from "@/components/content-factory/cover-style-revision-rail"
 import { CoverStyleDesignAnalysisEditor } from "@/components/content-factory/cover-style-design-analysis-editor"
+import { CoverStyleFieldReviewChrome } from "@/components/content-factory/cover-style-field-review-chrome"
+import { CoverStyleReviewTextField } from "@/components/content-factory/cover-style-review-text-field"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -53,21 +58,27 @@ import { useAutoScrollbarVisible } from "@/hooks/use-auto-scrollbar-visible"
 import { useCoverStyleDisplayOrder } from "@/hooks/use-cover-style-display-order"
 import {
   createContentFactoryCoverStyle,
-  createContentFactoryCoverStyleRevision,
   deleteContentFactoryCoverStyle,
   deleteContentFactoryCoverStyleRevision,
   fetchContentFactoryCoverStyleRevision,
   fetchContentFactoryCoverStyleRevisions,
+  createContentFactoryCoverStyleRevision,
   fetchContentFactoryCoverStyles,
   forkContentFactoryCoverStyle,
   patchContentFactoryCoverStyle,
   previewContentFactoryCoverStyle,
-  refineContentFactoryCoverStyle,
   saveParsedContentFactoryCoverStyle,
   streamContentFactoryCoverStyleGenerate,
   uploadCoverStyleReference,
 } from "@/lib/content-factory-api"
+import {
+  diffStyleAgainstBaseline,
+  type ContentFactoryCoverStyleDraftField,
+} from "@/lib/cover-style-field-diff"
+import { revisionDraftFromRead } from "@/lib/cover-style-revision-draft"
+import { clearRevisionDetailCache, railVisibleRevisions } from "@/lib/cover-style-revision-diff"
 import { normalizeCoverStyleDesignAnalysis } from "@/lib/cover-style-design-analysis"
+import { normalizeEscapedNewlines } from "@/lib/normalize-escaped-newlines"
 import { joinPromptCapsules, splitPromptCapsules } from "@/lib/prompt-capsules"
 import { fetchAiConfig } from "@/lib/settings-ai"
 import {
@@ -144,20 +155,6 @@ function coverStyleDraftDiffersFromSaved(
   return false
 }
 
-function revisionDraftFromRead(
-  rev: Awaited<ReturnType<typeof fetchContentFactoryCoverStyleRevision>>
-): Partial<ContentFactoryCoverStyle> {
-  return {
-    prompt_prefix: rev.prompt_prefix,
-    prompt_template: rev.prompt_template,
-    negative_prompt: rev.negative_prompt,
-    style_report: rev.style_report ?? undefined,
-    design_analysis: rev.design_analysis ?? undefined,
-    color_tokens: rev.color_tokens,
-    font_tokens: rev.font_tokens,
-  }
-}
-
 function draftFromSavedStyle(style: ContentFactoryCoverStyle): Partial<ContentFactoryCoverStyle> {
   return {
     label: style.label,
@@ -169,6 +166,53 @@ function draftFromSavedStyle(style: ContentFactoryCoverStyle): Partial<ContentFa
     color_tokens: style.color_tokens,
     font_tokens: style.font_tokens,
   }
+}
+
+type StyleDirtyBaseline = {
+  draft: Partial<ContentFactoryCoverStyle>
+  exampleImageUrl: string | null
+  fromUserSave: boolean
+  userSaveRevisionId?: number | null
+}
+
+function userSaveRevisionBodyFromDraft(
+  draft: Partial<ContentFactoryCoverStyle>,
+  instruction = "保存修改"
+) {
+  return {
+    instruction,
+    source: "user_save" as const,
+    design_analysis: draft.design_analysis ?? null,
+    prompt_prefix: draft.prompt_prefix ?? "",
+    prompt_template: draft.prompt_template ?? "",
+    negative_prompt: draft.negative_prompt,
+    color_tokens: draft.color_tokens,
+    font_tokens: draft.font_tokens,
+    style_report: draft.style_report ?? null,
+  }
+}
+
+function patchBodyFromDraft(draft: Partial<ContentFactoryCoverStyle>) {
+  return {
+    label: draft.label,
+    prompt_prefix: draft.prompt_prefix,
+    prompt_template: draft.prompt_template,
+    negative_prompt: draft.negative_prompt,
+    style_report: draft.style_report ?? undefined,
+    design_analysis: draft.design_analysis ?? undefined,
+    color_tokens: draft.color_tokens,
+    font_tokens: draft.font_tokens,
+  }
+}
+
+function latestUserSaveRevision(
+  revisions: CoverStyleRevisionSummary[]
+): CoverStyleRevisionSummary | null {
+  return (
+    revisions
+      .filter((revision) => revision.source === "user_save")
+      .sort((a, b) => b.revision_index - a.revision_index)[0] ?? null
+  )
 }
 
 function nearestRevisionAfterDelete(
@@ -193,10 +237,12 @@ function PromptCapsuleField({
   label,
   value,
   onChange,
+  readOnly,
 }: {
   label: string
   value: string
   onChange: (value: string) => void
+  readOnly?: boolean
 }) {
   const [addDraft, setAddDraft] = useState("")
   const [editingIndex, setEditingIndex] = useState<number | null>(null)
@@ -222,7 +268,7 @@ function PromptCapsuleField({
         ) : null}
         {segments.map((segment, index) => (
           <span key={`${index}-${segment.slice(0, 16)}`} className={promptCapsulePillClass(index)}>
-            {editingIndex === index ? (
+            {editingIndex === index && !readOnly ? (
               <input
                 className="min-w-[2ch] max-w-[min(100%,240px)] border-0 bg-transparent p-0 font-medium outline-none"
                 value={segment}
@@ -250,11 +296,16 @@ function PromptCapsuleField({
               <span
                 className="max-w-[240px] truncate"
                 title={segment}
-                onDoubleClick={() => setEditingIndex(index)}
+                onDoubleClick={() => {
+                  if (!readOnly) {
+                    setEditingIndex(index)
+                  }
+                }}
               >
                 {segment}
               </span>
             )}
+            {!readOnly ? (
             <button
               type="button"
               className="text-muted-foreground hover:text-foreground ml-0.5 shrink-0 rounded-full p-0.5 opacity-0 transition-opacity group-hover/capsule:opacity-100 focus-visible:opacity-100"
@@ -266,8 +317,10 @@ function PromptCapsuleField({
             >
               <X className="size-3" />
             </button>
+            ) : null}
           </span>
         ))}
+        {!readOnly ? (
         <input
           className="placeholder:text-muted-foreground h-5 min-w-[8ch] max-w-full border-0 bg-transparent px-1 text-[11px] outline-none"
           placeholder="输入后回车添加"
@@ -283,6 +336,7 @@ function PromptCapsuleField({
             if (addDraft.trim()) handleAdd()
           }}
         />
+        ) : null}
       </div>
     </div>
   )
@@ -292,21 +346,30 @@ function renderPromptField(
   field: PromptField,
   value: string,
   onChange: (value: string) => void,
-  fieldKey?: string
+  fieldKey?: string,
+  readOnly?: boolean
 ) {
   const label = PROMPT_FIELD_LABELS[field]
   const key = fieldKey ?? field
   if (CAPSULE_PROMPT_FIELDS.has(field)) {
     return (
-      <PromptCapsuleField key={key} label={label} value={value} onChange={onChange} />
+      <PromptCapsuleField
+        key={key}
+        label={label}
+        value={value}
+        onChange={onChange}
+        readOnly={readOnly}
+      />
     )
   }
   return (
     <div key={key}>
       <Label className="text-sm font-medium">{label}</Label>
       <Textarea
+        rows={1}
         className={STYLE_DETAIL_TEXTAREA_CLASS}
-        value={value}
+        value={normalizeEscapedNewlines(value)}
+        disabled={readOnly}
         onChange={(e) => onChange(e.target.value)}
       />
     </div>
@@ -323,7 +386,10 @@ type AiParseDraft = {
 }
 
 const STYLE_DETAIL_TEXTAREA_CLASS =
-  "mt-1.5 min-h-[126px] resize-none rounded-md border border-border/50 bg-background px-3 py-2 font-mono text-xs shadow-none transition-[border-color,box-shadow] focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/25 focus-visible:ring-offset-0"
+  "mt-1.5 min-h-[3rem] resize-none overflow-hidden whitespace-pre-wrap [field-sizing:content] rounded-md border border-border/50 bg-background px-3 py-2 font-mono text-xs leading-relaxed shadow-none transition-[border-color,box-shadow] focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/25 focus-visible:ring-offset-0"
+
+const DETAIL_PANEL_FLOATING_BAR_CLASS =
+  "border-border bg-background/92 pointer-events-auto rounded-md border px-3 py-1.5 shadow-sm backdrop-blur-sm"
 
 const STYLE_LIBRARY_DIALOG_CLASS =
   "flex h-[min(calc(70vh*1.25),630px)] max-h-[min(calc(92vh*1.25),968px)] w-[min(96vw,72rem)] max-w-6xl flex-col gap-0 overflow-hidden p-0"
@@ -366,11 +432,16 @@ export function CoverStyleManageDialog({
   const [mainTab, setMainTab] = useState<"list" | "create">("list")
   const [createTab, setCreateTab] = useState<"ai" | "manual" | "fork">("ai")
   const [detailStyleId, setDetailStyleId] = useState<string | null>(null)
+  const [agentConversationId, setAgentConversationId] = useState<string | undefined>()
   const [detailImageView, setDetailImageView] = useState<"reference" | "example">("example")
   const [referenceId, setReferenceId] = useState<string | null>(null)
   const [referencePreviewUrl, setReferencePreviewUrl] = useState<string | null>(null)
   const [aiParseDraft, setAiParseDraft] = useState<AiParseDraft | null>(null)
   const [isAiParsing, setIsAiParsing] = useState(false)
+  const [isAiSaving, setIsAiSaving] = useState(false)
+  const [aiSaveSteps, setAiSaveSteps] = useState<
+    Array<{ id: string; label: string; status: "pending" | "active" | "done" | "error" | "skipped" }>
+  >([])
   const aiParseAbortRef = useRef<AbortController | null>(null)
   const [forkSourceId, setForkSourceId] = useState("")
   const [forkLabel, setForkLabel] = useState("")
@@ -385,6 +456,7 @@ export function CoverStyleManageDialog({
     null
   )
   const [activeRevisionId, setActiveRevisionId] = useState<number | null>(null)
+  const [detailEditBarExpanded, setDetailEditBarExpanded] = useState(false)
   const [revisionPreviewUrl, setRevisionPreviewUrl] = useState<string | null>(null)
   const [revisionDraftCache, setRevisionDraftCache] = useState<
     Record<number, Partial<ContentFactoryCoverStyle>>
@@ -396,6 +468,22 @@ export function CoverStyleManageDialog({
   /** AI 调整后的最新编辑态；查看历史版本时不覆盖，用于「回到最新」 */
   const liveLatestDraftRef = useRef<
     Record<string, Partial<ContentFactoryCoverStyle>>
+  >({})
+  /** 脏检查基准：默认取上次生成示例图时的快照，无示例图版本则取已保存风格 */
+  const [dirtyBaselineByStyleId, setDirtyBaselineByStyleId] = useState<
+    Record<string, StyleDirtyBaseline>
+  >({})
+  const baselineSyncKeyRef = useRef<string>("")
+  const baselineCommittedStyleIdRef = useRef<string | null>(null)
+  const lastSyncedUserSaveIdRef = useRef<number | null>(null)
+  const handleSelectRevisionRef = useRef<(revisionId: number) => Promise<void>>(
+    async () => {}
+  )
+  const [agentPanelHeight, setAgentPanelHeight] = useState(240)
+  const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false)
+  const pendingCloseRef = useRef(false)
+  const [pendingReviewByStyleId, setPendingReviewByStyleId] = useState<
+    Record<string, ContentFactoryCoverStyleDraftField[]>
   >({})
 
   const stylesQuery = useQuery({
@@ -428,6 +516,33 @@ export function CoverStyleManageDialog({
     enabled: open && detailStyleId !== null && Number.isFinite(libraryId),
   })
   const styleRevisions = revisionsQuery.data?.items ?? []
+  const lastRailRevisionId = useMemo(() => {
+    const ordered = [...styleRevisions].sort((a, b) => a.revision_index - b.revision_index)
+    const visible = railVisibleRevisions(ordered)
+    return visible[visible.length - 1]?.id ?? null
+  }, [styleRevisions])
+  const isOnWritableLatest =
+    lastRailRevisionId === null
+      ? activeRevisionId === null
+      : activeRevisionId === null || activeRevisionId === lastRailRevisionId
+
+  useEffect(() => {
+    if (detailStyleId) {
+      clearRevisionDetailCache(detailStyleId)
+    }
+  }, [detailStyleId, styleRevisions])
+
+  const revisionRailPreSaveBaseline = useMemo((): Partial<ContentFactoryCoverStyle> | null => {
+    if (!detailStyle) {
+      return null
+    }
+    const baseline = dirtyBaselineByStyleId[detailStyle.id]
+    if (baseline && !baseline.fromUserSave) {
+      return baseline.draft
+    }
+    return draftFromSavedStyle(detailStyle)
+  }, [detailStyle, dirtyBaselineByStyleId])
+
   const panelStyle = useMemo((): ContentFactoryCoverStyle | null => {
     if (!detailStyle) {
       return null
@@ -448,6 +563,10 @@ export function CoverStyleManageDialog({
   const detailShowExamplePreview = Boolean(
     detailExamplePreviewUrl && (detailImageView === "example" || !detailHasReference)
   )
+
+  useEffect(() => {
+    setDetailEditBarExpanded(false)
+  }, [detailStyleId])
 
   useEffect(() => {
     if (!detailStyle) {
@@ -494,6 +613,81 @@ export function CoverStyleManageDialog({
     void queryClient.invalidateQueries({ queryKey: ["cover-styles"] })
   }, [queryClient])
 
+  const syncDirtyBaseline = useCallback(
+    async (style: ContentFactoryCoverStyle, revisions: CoverStyleRevisionSummary[]) => {
+      const userSaveRevision = latestUserSaveRevision(revisions)
+      if (userSaveRevision) {
+        const rev = await fetchContentFactoryCoverStyleRevision(
+          libraryId,
+          style.id,
+          userSaveRevision.id
+        )
+        setDirtyBaselineByStyleId((prev) => ({
+          ...prev,
+          [style.id]: {
+            draft: revisionDraftFromRead(rev),
+            exampleImageUrl: rev.example_image_url ?? style.example_image_url ?? null,
+            fromUserSave: true,
+            userSaveRevisionId: userSaveRevision.id,
+          },
+        }))
+        return userSaveRevision.id
+      }
+      setDirtyBaselineByStyleId((prev) => ({
+        ...prev,
+        [style.id]: {
+          draft: draftFromSavedStyle(style),
+          exampleImageUrl: style.example_image_url ?? null,
+          fromUserSave: false,
+          userSaveRevisionId: null,
+        },
+      }))
+      return null
+    },
+    [libraryId]
+  )
+
+  const rememberBaselineSyncKey = useCallback(
+    (styleId: string, userSaveRevisionId: number | null) => {
+      baselineSyncKeyRef.current = userSaveRevisionId
+        ? `${styleId}:user_save:${userSaveRevisionId}`
+        : `${styleId}:saved`
+    },
+    []
+  )
+
+  useEffect(() => {
+    if (!open || !detailStyle) {
+      return
+    }
+    if (baselineCommittedStyleIdRef.current === detailStyle.id) {
+      return
+    }
+    const userSaveRevision = latestUserSaveRevision(styleRevisions)
+    const userSaveId = userSaveRevision?.id ?? null
+    if (
+      lastSyncedUserSaveIdRef.current === userSaveId &&
+      baselineSyncKeyRef.current !== ""
+    ) {
+      return
+    }
+    lastSyncedUserSaveIdRef.current = userSaveId
+    const syncKey = userSaveRevision
+      ? `${detailStyle.id}:user_save:${userSaveRevision.id}`
+      : `${detailStyle.id}:saved`
+    baselineSyncKeyRef.current = syncKey
+    void syncDirtyBaseline(detailStyle, styleRevisions).catch((err: unknown) => {
+      toast.error(err instanceof Error ? err.message : "无法加载修改基准")
+    })
+  }, [detailStyle, open, styleRevisions, syncDirtyBaseline])
+
+  useEffect(() => {
+    baselineSyncKeyRef.current = ""
+    baselineCommittedStyleIdRef.current = null
+    lastSyncedUserSaveIdRef.current = null
+    setAgentConversationId(undefined)
+  }, [detailStyleId])
+
   useEffect(() => {
     if (!open) {
       setMainTab("list")
@@ -502,6 +696,11 @@ export function CoverStyleManageDialog({
       setActiveRevisionId(null)
       setRevisionPreviewUrl(null)
       setEditDrafts({})
+      setDirtyBaselineByStyleId({})
+      setPendingReviewByStyleId({})
+      setLeaveConfirmOpen(false)
+      setAgentPanelHeight(240)
+      setAgentConversationId(undefined)
       setShowHiddenStyles(false)
       setDeleteStyleOpen(false)
       setDeleteStyleTarget(null)
@@ -521,30 +720,97 @@ export function CoverStyleManageDialog({
   const canParseAiStyle =
     coverStyleReady && Boolean(referenceId) && coverStyleVisionReady
 
-  const aiSaveMutation = useMutation({
-    mutationFn: () =>
-      saveParsedContentFactoryCoverStyle(libraryId, {
-        name: aiParseDraft!.name.trim(),
-        prompt_prefix: aiParseDraft!.prompt_prefix.trim(),
-        prompt_template: aiParseDraft!.prompt_template.trim(),
-        negative_prompt: aiParseDraft!.negative_prompt.trim(),
-        style_report: aiParseDraft!.style_report.trim() || null,
-        design_analysis: aiParseDraft!.design_analysis,
+  const patchAiSaveStep = useCallback(
+    (
+      id: string,
+      patch: Partial<{
+        label: string
+        status: "pending" | "active" | "done" | "error" | "skipped"
+      }>
+    ) => {
+      setAiSaveSteps((prev) =>
+        prev.map((step) => (step.id === id ? { ...step, ...patch } : step))
+      )
+    },
+    []
+  )
+
+  const handleAiSave = useCallback(async () => {
+    if (!aiParseDraft || isAiSaving || isAiParsing) {
+      return
+    }
+    const willGenerateExample = imageReady
+    setIsAiSaving(true)
+    setAiSaveSteps([
+      { id: "save", label: "风格落库中…", status: "active" },
+      {
+        id: "example",
+        label: willGenerateExample ? "等待生成示例图" : "跳过示例图（未配置配图）",
+        status: "pending",
+      },
+      { id: "revision", label: "等待整理版本轨", status: "pending" },
+    ])
+
+    try {
+      const style = await saveParsedContentFactoryCoverStyle(libraryId, {
+        name: aiParseDraft.name.trim(),
+        prompt_prefix: aiParseDraft.prompt_prefix.trim(),
+        prompt_template: aiParseDraft.prompt_template.trim(),
+        negative_prompt: aiParseDraft.negative_prompt.trim(),
+        style_report: aiParseDraft.style_report.trim() || null,
+        design_analysis: aiParseDraft.design_analysis,
         reference_id: referenceId,
         fork_from_style_id: null,
-        generate_example: imageReady,
-      }),
-    onSuccess: (style) => {
+        generate_example: false,
+      })
+      patchAiSaveStep("save", { status: "done", label: "风格已落库" })
+
+      if (willGenerateExample) {
+        patchAiSaveStep("example", { status: "active", label: "生成示例图中…" })
+        // 写入第一次生成大点；轨上选中态落在该点（可写最新）。
+        await previewContentFactoryCoverStyle(libraryId, style.id, {
+          force: true,
+          record_revision: true,
+        })
+        patchAiSaveStep("example", { status: "done", label: "示例图已生成" })
+      } else {
+        patchAiSaveStep("example", { status: "skipped", label: "已跳过示例图" })
+      }
+
+      patchAiSaveStep("revision", {
+        status: "done",
+        label: willGenerateExample ? "已写入第一次生成" : "无版本点（未出图）",
+      })
+
       toast.success(`已保存风格「${style.label}」`)
       setReferenceId(null)
       setReferencePreviewUrl(null)
       setAiParseDraft(null)
+      setAiSaveSteps([])
       invalidate()
       setMainTab("list")
       setDetailStyleId(style.id)
-    },
-    onError: (err: Error) => toast.error(err.message),
-  })
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "保存失败"
+      setAiSaveSteps((prev) =>
+        prev.map((step) =>
+          step.status === "active" ? { ...step, status: "error", label: message } : step
+        )
+      )
+      toast.error(message)
+    } finally {
+      setIsAiSaving(false)
+    }
+  }, [
+    aiParseDraft,
+    imageReady,
+    invalidate,
+    isAiParsing,
+    isAiSaving,
+    libraryId,
+    patchAiSaveStep,
+    referenceId,
+  ])
 
   const runAiParse = useCallback(async () => {
     if (!canParseAiStyle) {
@@ -554,6 +820,7 @@ export function CoverStyleManageDialog({
     const controller = new AbortController()
     aiParseAbortRef.current = controller
     setAiParseDraft(null)
+    setAiSaveSteps([])
     setIsAiParsing(true)
     try {
       await streamContentFactoryCoverStyleGenerate(
@@ -740,50 +1007,129 @@ export function CoverStyleManageDialog({
         [data.style_id]: data.example_image_url,
       }))
       toast.success("示例图已更新")
+      setActiveRevisionId(null)
       void queryClient.invalidateQueries({ queryKey: ["cover-styles"] })
+      void queryClient.invalidateQueries({
+        queryKey: ["cover-styles", data.style_id, "revisions"],
+      })
     },
     onError: (err: Error) => toast.error(err.message),
   })
 
   const saveEditsMutation = useMutation({
     mutationFn: async (style: ContentFactoryCoverStyle) => {
-      const draft = editDrafts[style.id]
-      if (!draft) {
-        throw new Error("无修改内容")
-      }
-      const body = {
-        label: draft.label,
-        prompt_prefix: draft.prompt_prefix,
-        prompt_template: draft.prompt_template,
-        negative_prompt: draft.negative_prompt,
-        style_report: draft.style_report ?? undefined,
-        design_analysis: draft.design_analysis ?? undefined,
-        color_tokens: draft.color_tokens,
-        font_tokens: draft.font_tokens,
-      }
+      const current = panelStyle ?? style
+      const body = patchBodyFromDraft(draftFromSavedStyle(current))
       if (style.source === "builtin") {
         const forked = await forkContentFactoryCoverStyle(libraryId, style.id, {
           label: `${style.label}（副本）`,
         })
-        return patchContentFactoryCoverStyle(libraryId, forked.id, body)
+        const saved = await patchContentFactoryCoverStyle(libraryId, forked.id, body)
+        const savedDraft = draftFromSavedStyle(saved)
+        const revision = await createContentFactoryCoverStyleRevision(
+          libraryId,
+          forked.id,
+          userSaveRevisionBodyFromDraft(savedDraft)
+        )
+        return { saved, sourceStyle: style, revision }
       }
-      return patchContentFactoryCoverStyle(libraryId, style.id, body)
-    },
-    onSuccess: (saved, style) => {
-      toast.success(
-        style.source === "builtin"
-          ? `已 Fork 并保存为「${saved.label}」`
-          : "已保存修改"
+      const saved = await patchContentFactoryCoverStyle(libraryId, style.id, body)
+      const savedDraft = draftFromSavedStyle(saved)
+      const revision = await createContentFactoryCoverStyleRevision(
+        libraryId,
+        style.id,
+        userSaveRevisionBodyFromDraft(savedDraft)
       )
+      return { saved, sourceStyle: style, revision }
+    },
+    onSuccess: ({ saved, sourceStyle, revision }) => {
+      const savedDraft = draftFromSavedStyle(saved)
+      liveLatestDraftRef.current[saved.id] = savedDraft
+      setEditDrafts((prev) => {
+        const next = { ...prev }
+        delete next[sourceStyle.id]
+        delete next[saved.id]
+        return next
+      })
+      setDirtyBaselineByStyleId((prev) => ({
+        ...prev,
+        [saved.id]: {
+          draft: savedDraft,
+          exampleImageUrl: revision.example_image_url ?? saved.example_image_url ?? null,
+          fromUserSave: true,
+          userSaveRevisionId: revision.id,
+        },
+      }))
+      setPendingReviewByStyleId((prev) => {
+        const next = { ...prev }
+        delete next[saved.id]
+        delete next[sourceStyle.id]
+        return next
+      })
+      baselineCommittedStyleIdRef.current = saved.id
+      rememberBaselineSyncKey(saved.id, revision.id)
+      lastSyncedUserSaveIdRef.current = revision.id
+      if (sourceStyle.source === "builtin") {
+        setDetailStyleId(saved.id)
+        toast.success(`已 Fork 并保存为「${saved.label}」`)
+      } else {
+        toast.success("已保存修改")
+      }
+      setActiveRevisionId(null)
+      setRevisionPreviewUrl(revision.example_image_url ?? saved.example_image_url ?? null)
+      invalidate()
+      void queryClient.invalidateQueries({
+        queryKey: ["cover-styles", saved.id, "revisions"],
+      })
+    },
+    onError: (err: Error) => toast.error(err.message),
+  })
+
+  const discardEditsMutation = useMutation({
+    mutationFn: async (style: ContentFactoryCoverStyle) => {
+      const baseline = dirtyBaselineByStyleId[style.id]
+      if (!baseline) {
+        throw new Error("无法确定回退基准")
+      }
+      return { style, baseline }
+    },
+    onSuccess: ({ style, baseline }) => {
+      liveLatestDraftRef.current[style.id] = { ...baseline.draft }
       setEditDrafts((prev) => {
         const next = { ...prev }
         delete next[style.id]
         return next
       })
-      if (style.source === "builtin") {
-        setDetailStyleId(saved.id)
+      rememberBaselineSyncKey(
+        style.id,
+        baseline.fromUserSave ? (baseline.userSaveRevisionId ?? null) : null
+      )
+      baselineCommittedStyleIdRef.current = null
+      setPendingReviewByStyleId((prev) => {
+        const next = { ...prev }
+        delete next[style.id]
+        return next
+      })
+      setActiveRevisionId(null)
+      setRevisionPreviewUrl(baseline.exampleImageUrl)
+      setDetailImageView("example")
+      if (baseline.exampleImageUrl) {
+        setStyleExampleOverride((prev) => ({
+          ...prev,
+          [style.id]: baseline.exampleImageUrl!,
+        }))
+      } else {
+        setStyleExampleOverride((prev) => {
+          const next = { ...prev }
+          delete next[style.id]
+          return next
+        })
       }
-      invalidate()
+      toast.success(
+        baseline.fromUserSave
+          ? "已放弃修改，回退到上次保存"
+          : "已回退到已保存版本"
+      )
     },
     onError: (err: Error) => toast.error(err.message),
   })
@@ -923,31 +1269,11 @@ export function CoverStyleManageDialog({
     [styles]
   )
 
-  const getLiveLatestSnapshot = (style: ContentFactoryCoverStyle): ContentFactoryCoverStyle => {
-    const live = liveLatestDraftRef.current[style.id] ?? {}
-    return {
-      ...style,
-      label: live.label ?? style.label,
-      prompt_prefix: live.prompt_prefix ?? style.prompt_prefix,
-      prompt_template: live.prompt_template ?? style.prompt_template,
-      negative_prompt: live.negative_prompt ?? style.negative_prompt,
-      style_report: live.style_report ?? style.style_report,
-      color_tokens: live.color_tokens ?? style.color_tokens,
-      font_tokens: live.font_tokens ?? style.font_tokens,
-      design_analysis: normalizeCoverStyleDesignAnalysis(
-        live.design_analysis ?? style.design_analysis
-      ),
-    }
-  }
-
-  const getStyleEditSnapshot = (style: ContentFactoryCoverStyle): ContentFactoryCoverStyle =>
-    getLiveLatestSnapshot(style)
-
   const patchPanelDraft = (
     styleId: string,
     patch: Partial<ContentFactoryCoverStyle>
   ) => {
-    if (activeRevisionId !== null) {
+    if (!isOnWritableLatest && activeRevisionId !== null) {
       setRevisionDraftCache((prev) => ({
         ...prev,
         [activeRevisionId]: { ...prev[activeRevisionId], ...patch },
@@ -972,64 +1298,99 @@ export function CoverStyleManageDialog({
     patchPanelDraft(styleId, { design_analysis: value })
   }
 
-  const createRevisionMutation = useMutation({
-    mutationFn: (opts: {
+  const revertFieldMutation = useMutation({
+    mutationFn: async ({
+      styleId,
+      fieldKey,
+    }: {
       styleId: string
-      instruction: string
-      snapshot: ContentFactoryCoverStyle
-    }) =>
-      createContentFactoryCoverStyleRevision(libraryId, opts.styleId, {
-        instruction: opts.instruction,
-        design_analysis: opts.snapshot.design_analysis ?? null,
-        prompt_prefix: opts.snapshot.prompt_prefix,
-        prompt_template: opts.snapshot.prompt_template,
-        negative_prompt: opts.snapshot.negative_prompt,
-        color_tokens: opts.snapshot.color_tokens,
-        font_tokens: opts.snapshot.font_tokens,
-        style_report: opts.snapshot.style_report ?? null,
-      }),
-    onSuccess: (_rev, { styleId }) => {
-      void queryClient.invalidateQueries({
-        queryKey: ["cover-styles", styleId, "revisions"],
-      })
+      fieldKey: ContentFactoryCoverStyleDraftField
+    }) => {
+      const baseline = dirtyBaselineByStyleId[styleId]?.draft
+      if (!baseline) {
+        throw new Error("无法确定回退基准")
+      }
+      return { styleId, fieldKey, baseline }
+    },
+    onSuccess: ({ styleId, fieldKey, baseline }) => {
+      let patch: Partial<ContentFactoryCoverStyle>
+      if (fieldKey === "design_analysis") {
+        patch = { design_analysis: baseline.design_analysis }
+      } else if (fieldKey === "style_report") {
+        patch = { style_report: baseline.style_report }
+      } else {
+        patch = { [fieldKey]: baseline[fieldKey] }
+      }
+      patchPanelDraft(styleId, patch)
+      setPendingReviewByStyleId((prev) => ({
+        ...prev,
+        [styleId]: (prev[styleId] ?? []).filter((key) => key !== fieldKey),
+      }))
+      liveLatestDraftRef.current[styleId] = {
+        ...liveLatestDraftRef.current[styleId],
+        ...patch,
+      }
+      toast.success("已撤销此项修改")
     },
     onError: (err: Error) => toast.error(err.message),
   })
 
-  const applyStyleRefine = (
-    styleId: string,
-    result: Awaited<ReturnType<typeof refineContentFactoryCoverStyle>>,
-    instruction: string,
-    beforeSnapshot: ContentFactoryCoverStyle
-  ) => {
-    createRevisionMutation.mutate({
-      styleId,
-      instruction,
-      snapshot: beforeSnapshot,
-    })
-    const nextDraft: Partial<ContentFactoryCoverStyle> = {
-      prompt_prefix: result.prompt_prefix,
-      prompt_template: result.prompt_template,
-      negative_prompt: result.negative_prompt,
-      style_report: result.style_report,
-      design_analysis: result.design_analysis,
-      color_tokens: result.color_tokens,
-      font_tokens: result.font_tokens,
-    }
-    liveLatestDraftRef.current[styleId] = {
-      ...liveLatestDraftRef.current[styleId],
-      ...nextDraft,
-    }
-    setEditDrafts((prev) => ({
+  const keepReviewField = useCallback((styleId: string, fieldKey: ContentFactoryCoverStyleDraftField) => {
+    setPendingReviewByStyleId((prev) => ({
       ...prev,
-      [styleId]: {
-        ...prev[styleId],
-        ...nextDraft,
-      },
+      [styleId]: (prev[styleId] ?? []).filter((key) => key !== fieldKey),
     }))
-    setActiveRevisionId(null)
-    setRevisionPreviewUrl(null)
-  }
+  }, [])
+
+  const revertReviewField = useCallback(
+    (styleId: string, fieldKey: ContentFactoryCoverStyleDraftField) => {
+      revertFieldMutation.mutate({ styleId, fieldKey })
+    },
+    [revertFieldMutation]
+  )
+
+  const handleAgentStyleUpdated = useCallback(
+    (style: ContentFactoryCoverStyle, _reply: string, _toolsApplied: number) => {
+      const nextDraft: Partial<ContentFactoryCoverStyle> = {
+        label: style.label,
+        prompt_prefix: style.prompt_prefix,
+        prompt_template: style.prompt_template,
+        negative_prompt: style.negative_prompt,
+        style_report: style.style_report,
+        design_analysis: style.design_analysis,
+        color_tokens: style.color_tokens,
+        font_tokens: style.font_tokens,
+      }
+      liveLatestDraftRef.current[style.id] = {
+        ...liveLatestDraftRef.current[style.id],
+        ...nextDraft,
+      }
+      setEditDrafts((prev) => ({
+        ...prev,
+        [style.id]: {
+          ...prev[style.id],
+          ...nextDraft,
+        },
+      }))
+      const baselineDraft =
+        dirtyBaselineByStyleId[style.id]?.draft ?? draftFromSavedStyle(style)
+      const diff = diffStyleAgainstBaseline(
+        draftFromSavedStyle(style),
+        baselineDraft
+      )
+      setPendingReviewByStyleId((prev) => ({
+        ...prev,
+        [style.id]: diff.topLevelKeys,
+      }))
+      setActiveRevisionId(null)
+      setRevisionPreviewUrl(null)
+      void queryClient.invalidateQueries({
+        queryKey: ["cover-styles", style.id, "revisions"],
+      })
+      clearRevisionDetailCache(style.id)
+    },
+    [dirtyBaselineByStyleId, queryClient]
+  )
 
   const handleSelectLatest = useCallback(() => {
     if (!detailStyle || activeRevisionId === null) {
@@ -1086,88 +1447,7 @@ export function CoverStyleManageDialog({
     [detailStyle, libraryId]
   )
 
-  const restoreLiveFromDraft = useCallback(
-    (
-      draft: Partial<ContentFactoryCoverStyle>,
-      exampleUrl: string | null | undefined
-    ) => {
-      if (!detailStyle) {
-        return
-      }
-      liveLatestDraftRef.current[detailStyle.id] = draft
-      setEditDrafts((prev) => ({
-        ...prev,
-        [detailStyle.id]: { ...draft },
-      }))
-      setActiveRevisionId(null)
-      setRevisionPreviewUrl(exampleUrl ?? null)
-      setDetailImageView("example")
-      if (exampleUrl) {
-        setStyleExampleOverride((prev) => ({
-          ...prev,
-          [detailStyle.id]: exampleUrl,
-        }))
-      } else {
-        setStyleExampleOverride((prev) => {
-          const next = { ...prev }
-          delete next[detailStyle.id]
-          return next
-        })
-      }
-    },
-    [detailStyle]
-  )
-
-  const handleDiscardLiveLatest = useCallback(async () => {
-    if (!detailStyle || activeRevisionId !== null) {
-      return
-    }
-    const newest = [...styleRevisions].sort(
-      (a, b) => b.revision_index - a.revision_index
-    )[0]
-    if (!newest) {
-      restoreLiveFromDraft(
-        draftFromSavedStyle(detailStyle),
-        detailStyle.example_image_url
-      )
-      toast.success("已回退到风格库已保存内容")
-      return
-    }
-    try {
-      const rev = await fetchContentFactoryCoverStyleRevision(
-        libraryId,
-        detailStyle.id,
-        newest.id
-      )
-      await deleteContentFactoryCoverStyleRevision(
-        libraryId,
-        detailStyle.id,
-        newest.id
-      )
-      setRevisionDraftCache((prev) => {
-        const next = { ...prev }
-        delete next[newest.id]
-        return next
-      })
-      restoreLiveFromDraft(
-        revisionDraftFromRead(rev),
-        rev.example_image_url ?? detailStyle.example_image_url
-      )
-      await queryClient.invalidateQueries({
-        queryKey: ["cover-styles", detailStyle.id, "revisions"],
-      })
-      toast.success("已撤销最后一次 AI 调整")
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "无法删除当前最新")
-    }
-  }, [
-    activeRevisionId,
-    detailStyle,
-    libraryId,
-    queryClient,
-    restoreLiveFromDraft,
-    styleRevisions,
-  ])
+  handleSelectRevisionRef.current = handleSelectRevision
 
   const handleDeleteRevision = useCallback(
     async (revisionId: number) => {
@@ -1222,98 +1502,225 @@ export function CoverStyleManageDialog({
     saveEditsMutation.mutate(style)
   }
 
+  const discardEdits = (style: ContentFactoryCoverStyle) => {
+    discardEditsMutation.mutate(style)
+  }
+
+  const detailHasUnsavedEdits = useMemo(() => {
+    if (!detailStyle || !isOnWritableLatest) {
+      return false
+    }
+    const display = panelStyle ?? detailStyle
+    const dirtyBaseline = dirtyBaselineByStyleId[detailStyle.id]
+    const baselineStyle = dirtyBaseline
+      ? ({ ...detailStyle, ...dirtyBaseline.draft } as ContentFactoryCoverStyle)
+      : detailStyle
+    return coverStyleDraftDiffersFromSaved(baselineStyle, draftFromSavedStyle(display))
+  }, [detailStyle, dirtyBaselineByStyleId, isOnWritableLatest, panelStyle])
+
+  const closeDetailDialog = useCallback(() => {
+    setDetailStyleId(null)
+    setActiveRevisionId(null)
+    setRevisionPreviewUrl(null)
+    setAgentConversationId(undefined)
+    setLeaveConfirmOpen(false)
+    pendingCloseRef.current = false
+  }, [])
+
   const renderStyleDetailPanel = (style: ContentFactoryCoverStyle) => {
     const display = panelStyle ?? style
-    const draft = editDrafts[style.id]
+    const dirtyBaseline = dirtyBaselineByStyleId[style.id]
+    const baselineStyle = dirtyBaseline
+      ? ({ ...style, ...dirtyBaseline.draft } as ContentFactoryCoverStyle)
+      : style
+    const fieldDiff = diffStyleAgainstBaseline(
+      draftFromSavedStyle(display),
+      dirtyBaseline?.draft ?? draftFromSavedStyle(style)
+    )
+    const pendingReview = new Set(pendingReviewByStyleId[style.id] ?? [])
+    const isHistoryReadOnly = !isOnWritableLatest
     const hasEdits =
-      activeRevisionId === null && coverStyleDraftDiffersFromSaved(style, draft)
-    const styleReport = display.style_report ?? ""
-    const panelRevisionKey = activeRevisionId ?? "live"
-    const previewingThisStyle =
-      previewMutation.isPending && previewMutation.variables?.styleId === style.id
+      isOnWritableLatest &&
+      coverStyleDraftDiffersFromSaved(baselineStyle, draftFromSavedStyle(display))
+    const hasPendingReview = pendingReview.size > 0
+    const hasManualEditsOnly = hasEdits && !hasPendingReview
+    const savingEdits = saveEditsMutation.isPending
+    const styleReport = normalizeEscapedNewlines(display.style_report ?? "")
+    const panelRevisionKey = isOnWritableLatest ? "live" : String(activeRevisionId)
+    const reviewDisabled =
+      isHistoryReadOnly || revertFieldMutation.isPending || savingEdits
+
+    const fieldHighlighted = (field: ContentFactoryCoverStyleDraftField | PromptField) =>
+      fieldDiff.topLevelKeys.includes(field as ContentFactoryCoverStyleDraftField)
+
+    const fieldPending = (field: ContentFactoryCoverStyleDraftField | PromptField) =>
+      pendingReview.has(field as ContentFactoryCoverStyleDraftField)
 
     return (
-      <>
+      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+        {hasEdits ? (
+          <div
+            className="pointer-events-none absolute inset-x-0 top-0 z-10 px-3 pt-2"
+            role="status"
+            aria-live="polite"
+          >
+            {detailEditBarExpanded ? (
+              <div
+                className={cn(
+                  DETAIL_PANEL_FLOATING_BAR_CLASS,
+                  "flex items-center justify-between gap-2"
+                )}
+              >
+                <button
+                  type="button"
+                  className="text-muted-foreground hover:text-foreground flex min-w-0 flex-1 items-center gap-1 text-left text-[11px] transition-colors"
+                  onClick={() => setDetailEditBarExpanded(false)}
+                >
+                  <ChevronUp className="size-3 shrink-0 opacity-70" aria-hidden />
+                  <span className="truncate">
+                    {hasPendingReview
+                      ? "AI 待确认 · 请保留或撤销各字段修改"
+                      : hasManualEditsOnly
+                        ? "手改未保存"
+                        : "有未确认修改"}
+                  </span>
+                </button>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    className="text-muted-foreground hover:text-foreground disabled:opacity-50 text-[11px] transition-colors"
+                    disabled={savingEdits || discardEditsMutation.isPending}
+                    onClick={() => discardEdits(style)}
+                  >
+                    {discardEditsMutation.isPending ? "回退中…" : "放弃修改"}
+                  </button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="h-6 rounded-md px-2.5 text-[11px]"
+                    disabled={savingEdits || discardEditsMutation.isPending}
+                    onClick={() => saveEdits(style)}
+                  >
+                    {savingEdits ? (
+                      <Loader2 className="mr-1 size-3 animate-spin" />
+                    ) : null}
+                    {style.source === "builtin" ? "Fork 并保存" : "保存修改"}
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                className={cn(
+                  DETAIL_PANEL_FLOATING_BAR_CLASS,
+                  "text-muted-foreground hover:text-foreground pointer-events-auto flex w-full items-center justify-between gap-2 text-[11px] transition-colors"
+                )}
+                onClick={() => setDetailEditBarExpanded(true)}
+              >
+                <span className="truncate">
+                  {hasPendingReview
+                    ? `AI 待确认（${pendingReview.size} 项）· 点此展开全局操作`
+                    : hasManualEditsOnly
+                      ? "手改未保存 · 点此展开"
+                      : "有未确认修改 · 点此展开"}
+                </span>
+                <ChevronDown className="size-3 shrink-0 opacity-70" aria-hidden />
+              </button>
+            )}
+          </div>
+        ) : null}
+        {isHistoryReadOnly ? (
+          <div
+            className="pointer-events-none absolute inset-x-0 top-0 z-10 px-3 pt-2"
+            role="status"
+          >
+            <p
+              className={cn(
+                DETAIL_PANEL_FLOATING_BAR_CLASS,
+                "text-muted-foreground border-dashed text-[11px]"
+              )}
+            >
+              查看历史中，点击版本轨最后一个节点继续修改
+            </p>
+          </div>
+        ) : null}
+        <TooltipProvider delayDuration={200}>
         <div
           key={`${style.id}-${panelRevisionKey}`}
           className={cn(
             "main-auto-scrollbar min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4",
-            detailScroll.scrollbarVisible && "main-auto-scrollbar--visible"
+            detailScroll.scrollbarVisible && "main-auto-scrollbar--visible",
+            hasEdits && detailEditBarExpanded && "pt-12",
+            hasEdits && !detailEditBarExpanded && "pt-9"
           )}
           onScroll={detailScroll.onScroll}
         >
-          {styleReport ? (
-            <p className="text-muted-foreground text-xs leading-relaxed">{styleReport}</p>
-          ) : null}
+          <CoverStyleReviewTextField
+            label="风格说明"
+            value={styleReport}
+            mode="paragraph"
+            segmentDiff={fieldDiff.styleReportDiff}
+            highlighted={fieldHighlighted("style_report")}
+            pendingReview={fieldPending("style_report")}
+            readOnly={isHistoryReadOnly}
+            reviewDisabled={reviewDisabled}
+            textareaClassName={STYLE_DETAIL_TEXTAREA_CLASS}
+            onChange={(value) => setEditValue(style.id, "style_report", value)}
+            onKeep={() => keepReviewField(style.id, "style_report")}
+            onRevert={() => revertReviewField(style.id, "style_report")}
+          />
           <CoverStyleDesignAnalysisEditor
             key={`da-${panelRevisionKey}`}
             analysis={normalizeCoverStyleDesignAnalysis(display.design_analysis)}
+            baselineAnalysis={normalizeCoverStyleDesignAnalysis(baselineStyle.design_analysis)}
             onChange={(value) => setEditDesignAnalysis(style.id, value)}
+            readOnly={isHistoryReadOnly}
+            highlightRowKeys={fieldDiff.designAnalysisRowKeys}
+            highlighted={fieldHighlighted("design_analysis")}
+            pendingReview={fieldPending("design_analysis")}
+            reviewDisabled={reviewDisabled}
+            onKeep={() => keepReviewField(style.id, "design_analysis")}
+            onRevert={() => revertReviewField(style.id, "design_analysis")}
           />
           {PROMPT_FIELD_ORDER.map((field) =>
-            renderPromptField(
-              field,
-              (display[field] as string | undefined) ?? "",
-              (value) => setEditValue(style.id, field, value),
-              `${field}-${panelRevisionKey}`
+            field === "prompt_template" ? (
+              <CoverStyleReviewTextField
+                key={`${field}-${panelRevisionKey}`}
+                label={PROMPT_FIELD_LABELS[field]}
+                value={normalizeEscapedNewlines((display[field] as string | undefined) ?? "")}
+                mode="section"
+                segmentDiff={fieldDiff.promptTemplateDiff}
+                highlighted={fieldHighlighted(field)}
+                pendingReview={fieldPending(field)}
+                readOnly={isHistoryReadOnly}
+                reviewDisabled={reviewDisabled}
+                textareaClassName={STYLE_DETAIL_TEXTAREA_CLASS}
+                onChange={(value) => setEditValue(style.id, field, value)}
+                onKeep={() => keepReviewField(style.id, field)}
+                onRevert={() => revertReviewField(style.id, field)}
+              />
+            ) : (
+              <CoverStyleFieldReviewChrome
+                key={`${field}-${panelRevisionKey}`}
+                highlighted={fieldHighlighted(field)}
+                pendingReview={fieldPending(field)}
+                onKeep={() => keepReviewField(style.id, field)}
+                onRevert={() => revertReviewField(style.id, field)}
+                disabled={reviewDisabled}
+              >
+                {renderPromptField(
+                  field,
+                  (display[field] as string | undefined) ?? "",
+                  (value) => setEditValue(style.id, field, value),
+                  `${field}-${panelRevisionKey}`,
+                  isHistoryReadOnly
+                )}
+              </CoverStyleFieldReviewChrome>
             )
           )}
         </div>
-        <div className="border-border flex shrink-0 flex-wrap gap-2 border-t p-4">
-          {hasEdits ? (
-            <Button
-              type="button"
-              size="sm"
-              className="h-8 text-xs"
-              disabled={saveEditsMutation.isPending}
-              onClick={() => saveEdits(style)}
-            >
-              {saveEditsMutation.isPending ? (
-                <Loader2 className="mr-1 size-3 animate-spin" />
-              ) : null}
-              {style.source === "builtin" ? "Fork 并保存" : "保存修改"}
-            </Button>
-          ) : null}
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-8 text-xs"
-            disabled={!imageReady || previewMutation.isPending}
-            onClick={() => previewMutation.mutate({ styleId: style.id })}
-          >
-            {previewingThisStyle ? (
-              <Loader2 className="mr-1 size-3 animate-spin" />
-            ) : (
-              <RefreshCw className="mr-1 size-3" />
-            )}
-            生成示例图
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-8 text-xs"
-            onClick={() => startForkStyle(style)}
-          >
-            <Copy className="mr-1 size-3" />
-            Fork
-          </Button>
-          {style.is_deletable ? (
-            <Button
-              type="button"
-              variant="destructive"
-              size="sm"
-              className="h-8 text-xs"
-              disabled={deleteMutation.isPending}
-              onClick={() => requestDeleteStyle(style)}
-            >
-              <Trash2 className="mr-1 size-3" />
-              删除
-            </Button>
-          ) : null}
-        </div>
-      </>
+        </TooltipProvider>
+      </div>
     )
   }
 
@@ -1452,7 +1859,7 @@ export function CoverStyleManageDialog({
                             disabled={
                               referenceUploadMutation.isPending ||
                               isAiParsing ||
-                              aiSaveMutation.isPending
+                              isAiSaving
                             }
                           >
                             <X className="size-3.5" />
@@ -1488,7 +1895,7 @@ export function CoverStyleManageDialog({
                         variant="secondary"
                         size="sm"
                         className="absolute right-2 bottom-2 z-10 h-8 gap-1.5 px-2.5 text-xs shadow-md"
-                        disabled={!canParseAiStyle || isAiParsing || aiSaveMutation.isPending}
+                        disabled={!canParseAiStyle || isAiParsing || isAiSaving}
                         onClick={() => void runAiParse()}
                       >
                         {isAiParsing ? (
@@ -1559,24 +1966,64 @@ export function CoverStyleManageDialog({
                       未配置「推荐配图」时将跳过示例图生成，可稍后在列表中补生成。
                     </p>
                   ) : null}
-                  <Button
-                    type="button"
-                    disabled={
-                      !aiParseDraft?.name.trim() ||
-                      !aiParseDraft?.prompt_prefix.trim() ||
-                      !aiParseDraft?.prompt_template.trim() ||
-                      aiSaveMutation.isPending ||
-                      isAiParsing
-                    }
-                    onClick={() => aiSaveMutation.mutate()}
-                  >
-                    {aiSaveMutation.isPending ? (
-                      <Loader2 className="mr-1.5 size-4 animate-spin" />
-                    ) : (
-                      <Plus className="mr-1.5 size-4" />
-                    )}
-                    保存风格
-                  </Button>
+                  <div className="flex items-center justify-end gap-3">
+                    {aiSaveSteps.length > 0
+                      ? (() => {
+                          const activeIdx = aiSaveSteps.findIndex((s) => s.status === "active")
+                          const errorIdx = aiSaveSteps.findIndex((s) => s.status === "error")
+                          const doneCount = aiSaveSteps.filter((s) =>
+                            s.status === "done" || s.status === "skipped"
+                          ).length
+                          const displayIdx =
+                            activeIdx >= 0
+                              ? activeIdx
+                              : errorIdx >= 0
+                                ? errorIdx
+                                : Math.min(doneCount, aiSaveSteps.length - 1)
+                          const step = aiSaveSteps[displayIdx]!
+                          return (
+                            <p
+                              className={cn(
+                                "flex max-w-[min(420px,55vw)] items-center gap-1.5 text-xs leading-snug",
+                                step.status === "error"
+                                  ? "text-destructive"
+                                  : step.status === "active"
+                                    ? "text-foreground"
+                                    : "text-muted-foreground"
+                              )}
+                              aria-live="polite"
+                            >
+                              <span className="shrink-0 tabular-nums">
+                                {displayIdx + 1}/{aiSaveSteps.length}
+                              </span>
+                              <span className="min-w-0 truncate">{step.label}</span>
+                              {step.status === "active" ? (
+                                <Loader2 className="size-3 shrink-0 animate-spin" />
+                              ) : null}
+                            </p>
+                          )
+                        })()
+                      : null}
+                    <Button
+                      type="button"
+                      className="shrink-0"
+                      disabled={
+                        !aiParseDraft?.name.trim() ||
+                        !aiParseDraft?.prompt_prefix.trim() ||
+                        !aiParseDraft?.prompt_template.trim() ||
+                        isAiSaving ||
+                        isAiParsing
+                      }
+                      onClick={() => void handleAiSave()}
+                    >
+                      {isAiSaving ? (
+                        <Loader2 className="mr-1.5 size-4 animate-spin" />
+                      ) : (
+                        <Plus className="mr-1.5 size-4" />
+                      )}
+                      保存风格
+                    </Button>
+                  </div>
                 </div>
               </TabsContent>
 
@@ -1693,11 +2140,15 @@ export function CoverStyleManageDialog({
     <Dialog
       open={detailStyle !== null}
       onOpenChange={(next) => {
-        if (!next) {
-          setDetailStyleId(null)
-          setActiveRevisionId(null)
-          setRevisionPreviewUrl(null)
+        if (next) {
+          return
         }
+        if (detailHasUnsavedEdits) {
+          pendingCloseRef.current = true
+          setLeaveConfirmOpen(true)
+          return
+        }
+        closeDetailDialog()
       }}
     >
       <DialogContent className="flex max-h-[min(92vh,860px)] w-[min(96vw,72rem)] max-w-6xl flex-col gap-0 overflow-hidden p-0">
@@ -1745,10 +2196,12 @@ export function CoverStyleManageDialog({
                   <CoverStyleRevisionRail
                     items={styleRevisions}
                     activeRevisionId={activeRevisionId}
+                    libraryId={libraryId}
+                    styleId={detailStyle.id}
+                    preSaveBaselineDraft={revisionRailPreSaveBaseline}
                     onSelect={(id) => void handleSelectRevision(id)}
                     onSelectLatest={() => handleSelectLatest()}
                     onDeleteRevision={(id) => void handleDeleteRevision(id)}
-                    onDiscardLiveLatest={() => void handleDiscardLiveLatest()}
                   />
                 ) : null}
                 <div className="relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden">
@@ -1772,7 +2225,7 @@ export function CoverStyleManageDialog({
                 ) : !detailPreviewing ? (
                   <div className="text-muted-foreground flex flex-col items-center justify-center gap-2 text-sm">
                     <p>暂无示例图</p>
-                    <p className="text-xs">可在右侧生成示例图预览效果</p>
+                    <p className="text-xs">点击右下角按钮生成示例图</p>
                   </div>
                 ) : null}
                 {detailPreviewing && detailImageView === "example" ? (
@@ -1782,34 +2235,58 @@ export function CoverStyleManageDialog({
                     <p className="text-muted-foreground text-xs">AI 配图生成中，请稍候</p>
                   </div>
                 ) : null}
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="secondary"
+                    className={cn(
+                    "absolute bottom-3 right-3 z-10 size-11 rounded-full",
+                    "border border-border/70 bg-background/90 text-muted-foreground shadow-md backdrop-blur-sm",
+                    "transition-colors duration-200",
+                    "hover:border-border hover:bg-muted hover:text-foreground",
+                    "focus-visible:bg-muted focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+                    "disabled:hover:border-border/70 disabled:hover:bg-background/90 disabled:hover:text-muted-foreground"
+                  )}
+                  disabled={!imageReady || detailPreviewing}
+                  title="生成示例图"
+                  aria-label="生成示例图"
+                  onClick={() => previewMutation.mutate({ styleId: detailStyle.id })}
+                >
+                  {detailPreviewing ? (
+                    <Loader2 className="size-5 animate-spin" aria-hidden />
+                  ) : (
+                    <RefreshCw className="size-5" aria-hidden />
+                  )}
+                </Button>
                 </div>
               </div>
             </div>
             <div className="border-border flex min-h-0 w-full flex-col border-t md:w-[42%] md:max-w-xl md:border-t-0 md:border-l">
               <div className="border-border shrink-0 space-y-1 border-b px-4 py-3">
                 <DialogTitle className="text-base leading-snug">{detailStyle.label}</DialogTitle>
-                <div className="flex items-start justify-between gap-2">
-                  <DialogDescription className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
-                    <span className="font-mono">{detailStyle.id}</span>
-                    <span aria-hidden>·</span>
-                    <span>{sourceLabel(detailStyle.source)}</span>
-                  </DialogDescription>
-                  <CoverStyleAiRefineButton
-                    libraryId={libraryId}
-                    enabled={coverStyleReady}
-                    snapshot={getLiveLatestSnapshot(detailStyle)}
-                    onApply={(result, instruction) =>
-                      applyStyleRefine(
-                        detailStyle.id,
-                        result,
-                        instruction,
-                        getStyleEditSnapshot(detailStyle)
-                      )
-                    }
-                  />
-                </div>
+                <DialogDescription className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                  <span className="font-mono">{detailStyle.id}</span>
+                  <span aria-hidden>·</span>
+                  <span>{sourceLabel(detailStyle.source)}</span>
+                </DialogDescription>
               </div>
-              {renderStyleDetailPanel(detailStyle)}
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                {renderStyleDetailPanel(detailStyle)}
+              </div>
+              <CoverStyleAgentPanel
+                libraryId={libraryId}
+                styleId={detailStyle.id}
+                enabled={
+                  coverStyleReady &&
+                  detailStyle.is_deletable !== false &&
+                  isOnWritableLatest
+                }
+                conversationId={agentConversationId}
+                panelHeight={agentPanelHeight}
+                onPanelHeightChange={setAgentPanelHeight}
+                onConversationId={setAgentConversationId}
+                onStyleUpdated={handleAgentStyleUpdated}
+              />
             </div>
           </div>
         ) : null}
@@ -1845,6 +2322,34 @@ export function CoverStyleManageDialog({
             }}
           >
             {deleteMutation.isPending ? "删除中…" : "删除"}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+
+    <AlertDialog open={leaveConfirmOpen} onOpenChange={setLeaveConfirmOpen}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>有未保存的修改</AlertDialogTitle>
+          <AlertDialogDescription>
+            有未保存的修改，离开将丢失当前编辑（已保存里程碑不受影响）。
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel
+            onClick={() => {
+              pendingCloseRef.current = false
+            }}
+          >
+            继续编辑
+          </AlertDialogCancel>
+          <AlertDialogAction
+            onClick={(e) => {
+              e.preventDefault()
+              closeDetailDialog()
+            }}
+          >
+            离开
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
