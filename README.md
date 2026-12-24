@@ -65,10 +65,11 @@ Tauri 桌面应用 · FastAPI + SQLite · React + Refine + shadcn/ui · AI Agent
 
 🌐 **翻译**
 
-- 内置 Google 免费通道（无需 Token）
+- 可配置火山引擎官方翻译；接近每月 200 万免费额度时回退 Google 免费通道
+- README 分段会合并可译文本后批量请求，并复用翻译通道连接
 - 自定义目标语言
 - 项目简介 + README 分段翻译
-- 翻译设置与配置 UI
+- 翻译设置、额度看板与配置 UI
 - 支持不落库的纯文本临时翻译
 
 
