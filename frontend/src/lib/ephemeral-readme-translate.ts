@@ -1,7 +1,7 @@
 import { parseApiErrorMessage } from "@/lib/api-error"
 import {
   joinReadmeBlocks,
-  README_BLOCK_TRANSLATE_DELAY_MS,
+  README_BLOCK_BATCH_SIZE,
   readmeBlockNeedsTranslation,
 } from "@/lib/project-translate"
 
@@ -40,6 +40,23 @@ export async function fetchCachedReadmeBlocks(content: string): Promise<CachedRe
   return { blocks, translated: blocks.map((_, i) => translated[i] ?? null) }
 }
 
+export async function translateEphemeralReadmeBlocks(contents: string[]): Promise<string[]> {
+  const res = await fetch("/api/translation/translate-readme-blocks", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ contents }),
+  })
+  if (!res.ok) {
+    throw new Error(await parseApiErrorMessage(res))
+  }
+  const data = (await res.json()) as { translated?: string[] }
+  const translated = data.translated ?? []
+  if (translated.length !== contents.length) {
+    throw new Error("段落翻译返回数量不匹配")
+  }
+  return translated
+}
+
 export async function translateEphemeralReadmeBlock(content: string): Promise<string> {
   const res = await fetch("/api/translation/translate-readme-block", {
     method: "POST",
@@ -73,4 +90,24 @@ export async function translateEphemeralReadmeBlockWithRetry(
   throw lastError ?? new Error("段落翻译失败")
 }
 
-export { joinReadmeBlocks, README_BLOCK_TRANSLATE_DELAY_MS, readmeBlockNeedsTranslation }
+export async function translateEphemeralReadmeBlocksWithRetry(
+  contents: string[],
+  maxAttempts = 3
+): Promise<string[]> {
+  let lastError: Error | undefined
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    try {
+      return await translateEphemeralReadmeBlocks(contents)
+    } catch (err) {
+      lastError = err instanceof Error ? err : new Error(String(err))
+      if (attempt < maxAttempts - 1) {
+        await new Promise((resolve) => {
+          window.setTimeout(resolve, 900 * (attempt + 1))
+        })
+      }
+    }
+  }
+  throw lastError ?? new Error("段落翻译失败")
+}
+
+export { joinReadmeBlocks, README_BLOCK_BATCH_SIZE, readmeBlockNeedsTranslation }

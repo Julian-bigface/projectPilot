@@ -1,19 +1,37 @@
+export type TranslationQuotaRead = {
+  period: string
+  quota_chars: number
+  used_chars: number
+  remaining_chars: number
+  used_ratio: number
+  fallback_threshold_chars: number
+  fallback_threshold_ratio: number
+  fallback_active: boolean
+}
+
 export type TranslationSettingsRead = {
   provider: string
   target_lang: string
   supported_target_langs: string[]
   auto_translate_descriptions: boolean
+  has_volcengine_keys: boolean
+  volcengine_access_key_preview: string | null
+  quota: TranslationQuotaRead
 }
 
 export type TranslationSettingsUpdate = {
   target_lang?: string
   auto_translate_descriptions?: boolean
+  volcengine_access_key_id?: string
+  volcengine_secret_access_key?: string
+  clear_volcengine_keys?: boolean
 }
 
 export type TranslationTestResponse = {
   ok: boolean
   sample?: string | null
   message?: string | null
+  provider?: string | null
 }
 
 export const TRANSLATION_TARGET_LANG_LABELS: Record<string, string> = {
@@ -68,4 +86,8 @@ export async function postTranslationTest(): Promise<TranslationTestResponse> {
     throw new Error(await parseErrorMessage(res))
   }
   return res.json() as Promise<TranslationTestResponse>
+}
+
+export function formatCharCount(value: number): string {
+  return value.toLocaleString("zh-CN")
 }

@@ -38,10 +38,10 @@ import {
   detectFailedReadmeBlockIndices,
   fetchReadmeBlocks,
   joinReadmeBlocks,
-  README_BLOCK_TRANSLATE_DELAY_MS,
+  README_BLOCK_BATCH_SIZE,
   readmeBlockNeedsTranslation,
   splitReadmeTranslatedBlocks,
-  translateReadmeBlockWithRetry,
+  translateReadmeBlocksWithRetry,
 } from "@/lib/project-translate"
 import type { Project } from "@/types/project"
 
@@ -267,53 +267,47 @@ export function ProjectReadmeTab({ project, enabled }: ProjectReadmeTabProps) {
         setProgressiveChunks(initial)
 
         let failedBlockCount = 0
-        let translatedRequestCount = 0
         let firstErrorMessage: string | null = null
 
-        for (let i = 0; i < sourceBlocks.length; i += 1) {
+        if (mode !== "retry-failed") {
+          resultBlocks = sourceBlocks.map((source) => source)
+        }
+
+        const pendingIndexes =
+          mode === "retry-failed"
+            ? indicesToTranslate
+            : sourceBlocks
+                .map((source, index) => ({ source, index }))
+                .filter(({ source }) => readmeBlockNeedsTranslation(source))
+                .map(({ index }) => index)
+
+        for (let start = 0; start < pendingIndexes.length; start += README_BLOCK_BATCH_SIZE) {
           if (runId !== translateRunRef.current) return
-          const source = sourceBlocks[i]!
-
-          if (mode === "retry-failed") {
-            if (!indicesToTranslate.includes(i)) continue
-          } else if (!readmeBlockNeedsTranslation(source)) {
-            resultBlocks.push(source)
-            continue
-          }
-
-          if (translatedRequestCount > 0) {
-            await new Promise((resolve) => {
-              window.setTimeout(resolve, README_BLOCK_TRANSLATE_DELAY_MS)
-            })
-            if (runId !== translateRunRef.current) return
-          }
-          translatedRequestCount += 1
-
-          patchChunk(i, { status: "loading" })
+          const batchIndexes = pendingIndexes.slice(start, start + README_BLOCK_BATCH_SIZE)
+          const batchSources = batchIndexes.map((index) => sourceBlocks[index]!)
+          batchIndexes.forEach((index) => patchChunk(index, { status: "loading" }))
 
           try {
-            const translated = await translateReadmeBlockWithRetry(project.id, source)
+            const translatedBatch = await translateReadmeBlocksWithRetry(project.id, batchSources)
             if (runId !== translateRunRef.current) return
-            if (mode === "retry-failed") {
-              resultBlocks[i] = translated
-            } else {
-              resultBlocks.push(translated)
-            }
-            patchChunk(i, { status: "done", translated, fallback: false })
+            batchIndexes.forEach((index, offset) => {
+              const translated = translatedBatch[offset] ?? sourceBlocks[index]!
+              resultBlocks[index] = translated
+              patchChunk(index, { status: "done", translated, fallback: false })
+            })
           } catch (err) {
             if (runId !== translateRunRef.current) return
-            failedBlockCount += 1
             const message = err instanceof Error ? err.message : "段落翻译失败"
             firstErrorMessage ??= message
-            if (mode === "retry-failed") {
-              resultBlocks[i] = source
-            } else {
-              resultBlocks.push(source)
-            }
-            patchChunk(i, {
-              status: "done",
-              translated: source,
-              fallback: true,
+            failedBlockCount += batchIndexes.length
+            batchIndexes.forEach((index) => {
+              const source = sourceBlocks[index]!
+              resultBlocks[index] = source
+              patchChunk(index, {
+                status: "done",
+                translated: source,
+                fallback: true,
+              })
             })
           }
         }

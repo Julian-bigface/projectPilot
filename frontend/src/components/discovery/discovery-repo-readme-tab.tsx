@@ -34,9 +34,9 @@ import {
 import {
   fetchCachedReadmeBlocks,
   joinReadmeBlocks,
-  README_BLOCK_TRANSLATE_DELAY_MS,
+  README_BLOCK_BATCH_SIZE,
   readmeBlockNeedsTranslation,
-  translateEphemeralReadmeBlockWithRetry,
+  translateEphemeralReadmeBlocksWithRetry,
 } from "@/lib/ephemeral-readme-translate"
 import { extractMarkdownHeadings, syncDomMarkdownHeadings, type MarkdownHeading } from "@/lib/markdown-toc"
 
@@ -162,46 +162,49 @@ export function DiscoveryRepoReadmeTab({
       }
       setProgressiveChunks(initial)
 
-      const resultBlocks: string[] = []
-      let translatedRequestCount = 0
+      const resultBlocks = sourceBlocks.map((source, index) => initial[index]?.translated ?? source)
+      const pendingIndexes = sourceBlocks
+        .map((_, index) => index)
+        .filter((index) => initial[index]?.status !== "done")
 
-      for (let i = 0; i < sourceBlocks.length; i += 1) {
+      for (let start = 0; start < pendingIndexes.length; start += README_BLOCK_BATCH_SIZE) {
         if (runId !== translateRunRef.current) return
-        const source = sourceBlocks[i]!
-        const initialChunk = initial[i]!
-        if (initialChunk.status === "done") {
-          resultBlocks.push(initialChunk.translated ?? source)
-          continue
-        }
-
-        if (translatedRequestCount > 0) {
-          await new Promise((resolve) => {
-            window.setTimeout(resolve, README_BLOCK_TRANSLATE_DELAY_MS)
-          })
-          if (runId !== translateRunRef.current) return
-        }
-        translatedRequestCount += 1
+        const batchIndexes = pendingIndexes.slice(start, start + README_BLOCK_BATCH_SIZE)
+        const batchSources = batchIndexes.map((index) => sourceBlocks[index]!)
 
         setProgressiveChunks((prev) =>
-          prev?.map((chunk, index) => (index === i ? { ...chunk, status: "loading" } : chunk)) ?? prev
+          prev?.map((chunk, index) =>
+            batchIndexes.includes(index) ? { ...chunk, status: "loading" } : chunk
+          ) ?? prev
         )
 
         try {
-          const translated = await translateEphemeralReadmeBlockWithRetry(source)
+          const translatedBatch = await translateEphemeralReadmeBlocksWithRetry(batchSources)
           if (runId !== translateRunRef.current) return
-          resultBlocks.push(translated)
+          batchIndexes.forEach((index, offset) => {
+            const translated = translatedBatch[offset] ?? sourceBlocks[index]!
+            resultBlocks[index] = translated
+          })
           setProgressiveChunks((prev) =>
-            prev?.map((chunk, index) =>
-              index === i ? { ...chunk, status: "done", translated } : chunk
-            ) ?? prev
+            prev?.map((chunk, index) => {
+              const offset = batchIndexes.indexOf(index)
+              if (offset < 0) return chunk
+              return {
+                ...chunk,
+                status: "done",
+                translated: translatedBatch[offset] ?? chunk.source,
+              }
+            }) ?? prev
           )
         } catch {
           if (runId !== translateRunRef.current) return
-          resultBlocks.push(source)
+          batchIndexes.forEach((index) => {
+            resultBlocks[index] = sourceBlocks[index]!
+          })
           setProgressiveChunks((prev) =>
             prev?.map((chunk, index) =>
-              index === i
-                ? { ...chunk, status: "done", translated: source, fallback: true }
+              batchIndexes.includes(index)
+                ? { ...chunk, status: "done", translated: chunk.source, fallback: true }
                 : chunk
             ) ?? prev
           )

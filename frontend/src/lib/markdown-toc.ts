@@ -110,11 +110,15 @@ export function createHeadingIdAssigner(): {
   }
 }
 
+function isVerticallyScrollable(el: HTMLElement): boolean {
+  const { overflowY } = getComputedStyle(el)
+  return /(auto|scroll|overlay)/.test(overflowY) && el.scrollHeight > el.clientHeight
+}
+
 function findScrollableAncestor(el: HTMLElement): HTMLElement | null {
   let parent = el.parentElement
   while (parent) {
-    const { overflowY } = getComputedStyle(parent)
-    if (/(auto|scroll|overlay)/.test(overflowY) && parent.scrollHeight > parent.clientHeight) {
+    if (isVerticallyScrollable(parent)) {
       return parent
     }
     parent = parent.parentElement
@@ -122,7 +126,7 @@ function findScrollableAncestor(el: HTMLElement): HTMLElement | null {
   return null
 }
 
-/** 在 README 容器内滚动到标题；优先滚动 main 或可滚动父级。 */
+/** 在 README 容器内滚动到标题。 */
 export function scrollToMarkdownHeading(id: string, searchRoot?: HTMLElement | null): void {
   const root = searchRoot ?? document
   const el =
@@ -132,10 +136,9 @@ export function scrollToMarkdownHeading(id: string, searchRoot?: HTMLElement | n
 
   if (!el) return
 
+  const main = (searchRoot?.closest("main") ?? document.querySelector("main")) as HTMLElement | null
   const scrollParent =
-    (searchRoot?.closest("main") as HTMLElement | null) ??
-    findScrollableAncestor(el) ??
-    (document.querySelector("main") as HTMLElement | null)
+    findScrollableAncestor(el) ?? (main && isVerticallyScrollable(main) ? main : null)
 
   scrollElementIntoView(el, scrollParent)
 }

@@ -27,6 +27,29 @@ export async function fetchReadmeBlocks(projectId: number): Promise<string[]> {
   return data.blocks ?? []
 }
 
+export async function translateReadmeBlocks(
+  projectId: number,
+  contents: string[]
+): Promise<string[]> {
+  const res = await fetch(`/api/projects/${projectId}/translate/readme-blocks`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ contents }),
+  })
+  if (!res.ok) {
+    const message = await parseApiErrorMessage(res)
+    const error = new Error(message) as Error & { httpStatus?: number }
+    error.httpStatus = res.status
+    throw error
+  }
+  const data = (await res.json()) as { translated?: string[] }
+  const translated = data.translated ?? []
+  if (translated.length !== contents.length) {
+    throw new Error("段落翻译返回数量不匹配")
+  }
+  return translated
+}
+
 export async function translateReadmeBlock(
   projectId: number,
   content: string
@@ -46,13 +69,24 @@ export async function translateReadmeBlock(
   return data.translated
 }
 
-/** 分段翻译间隔，降低 Google 免费通道触发限流的概率 */
-export const README_BLOCK_TRANSLATE_DELAY_MS = 450
+/** 一次提交给后端的 README 段落数；后端会再按翻译通道上限合并请求 */
+export const README_BLOCK_BATCH_SIZE = 12
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => {
     window.setTimeout(resolve, ms)
   })
+}
+
+function isRetryableTranslateError(err: unknown): boolean {
+  const lastError = err instanceof Error ? err : new Error(String(err))
+  const httpStatus = (err as Error & { httpStatus?: number }).httpStatus
+  return (
+    httpStatus !== 424 &&
+    (lastError.message.includes("限流") ||
+      lastError.message.includes("网络") ||
+      lastError.message.includes("稍后重试"))
+  )
 }
 
 /** 带退避重试的单段翻译（应对限流/瞬时网络错误） */
@@ -67,13 +101,28 @@ export async function translateReadmeBlockWithRetry(
       return await translateReadmeBlock(projectId, content)
     } catch (err) {
       lastError = err instanceof Error ? err : new Error(String(err))
-      const httpStatus = (err as Error & { httpStatus?: number }).httpStatus
-      const retryable =
-        httpStatus !== 424 &&
-        (lastError.message.includes("限流") ||
-          lastError.message.includes("网络") ||
-          lastError.message.includes("稍后重试"))
-      if (!retryable || attempt >= maxAttempts - 1) {
+      if (!isRetryableTranslateError(err) || attempt >= maxAttempts - 1) {
+        break
+      }
+      await sleep(900 * (attempt + 1))
+    }
+  }
+  throw lastError ?? new Error("段落翻译失败")
+}
+
+/** 带退避重试的多段翻译 */
+export async function translateReadmeBlocksWithRetry(
+  projectId: number,
+  contents: string[],
+  maxAttempts = 3
+): Promise<string[]> {
+  let lastError: Error | undefined
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    try {
+      return await translateReadmeBlocks(projectId, contents)
+    } catch (err) {
+      lastError = err instanceof Error ? err : new Error(String(err))
+      if (!isRetryableTranslateError(err) || attempt >= maxAttempts - 1) {
         break
       }
       await sleep(900 * (attempt + 1))
