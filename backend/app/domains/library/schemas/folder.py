@@ -4,7 +4,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.schemas.project import TagBrief
+from app.domains.library.schemas.project import TagBrief
 
 
 class FolderReorder(BaseModel):

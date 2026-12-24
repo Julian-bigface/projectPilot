@@ -1,6 +1,6 @@
 """Pydantic request/response schemas."""
 
-from app.schemas.project import (
+from app.domains.library.schemas.project import (
     PROJECT_STATES,
     ProjectCreate,
     ProjectRead,

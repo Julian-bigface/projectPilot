@@ -1,16 +1,18 @@
-"""根据 GitHub REST API 写入 Project 的卡片字段。"""
+"""GitHub 富化与 topics 同步。"""
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.models.project import Project
+from app.domains.library.models.project import Project
+from app.domains.library.models.tag import ProjectTag, Tag
+from app.domains.library.rules import normalize_tag_name
 from app.services.github_client import fetch_latest_release_tag, fetch_repository_json
 from app.services.github_parse import parse_owner_repo
-from app.services.project_tags_from_topics import sync_project_tags_from_github_topics
 from app.services.settings_github import effective_github_token, get_github_token_row
 
 
@@ -38,14 +40,49 @@ def _apply_license_from_repo_data(project: Project, data: dict) -> None:
             project.license = name.strip()
 
 
+async def sync_project_tags_from_github_topics(
+    db: AsyncSession,
+    project_id: int,
+    topic_names: list[str] | None,
+    *,
+    library_id: int,
+) -> None:
+    if not topic_names:
+        return
+
+    ordered_unique: list[str] = []
+    for raw in topic_names:
+        name = normalize_tag_name(raw)
+        if not name or name in ordered_unique:
+            continue
+        ordered_unique.append(name)
+
+    for name in ordered_unique:
+        tag = (
+            await db.execute(
+                select(Tag).where(Tag.project_library_id == library_id, Tag.name == name)
+            )
+        ).scalar_one_or_none()
+        if tag is None:
+            tag = Tag(name=name, category_id=None, project_library_id=library_id)
+            db.add(tag)
+            await db.flush()
+
+        existing = (
+            await db.execute(
+                select(ProjectTag).where(
+                    ProjectTag.project_id == project_id,
+                    ProjectTag.tag_id == tag.id,
+                )
+            )
+        ).scalar_one_or_none()
+        if existing is None:
+            db.add(ProjectTag(project_id=project_id, tag_id=tag.id))
+
+
 async def try_enrich_project_from_github(
     db: AsyncSession, project: Project, *, stats_only: bool = False
 ) -> bool:
-    """若存在 Token 且能拉取仓库，则更新项目并 commit；成功返回 True。
-
-    stats_only=True 时仅更新 Stars / Forks / 推送时间 / 许可证 / latest release 标签，
-    不改动仓库简介、topics、领域标签关联。
-    """
     token = effective_github_token(await get_github_token_row(db), settings.github_token)
     if not token:
         return False
@@ -72,9 +109,9 @@ async def try_enrich_project_from_github(
         await db.refresh(project)
         return True
 
-    fn = data.get("full_name")
-    if isinstance(fn, str) and fn.strip():
-        project.full_name = fn.strip()
+    full_name = data.get("full_name")
+    if isinstance(full_name, str) and full_name.strip():
+        project.full_name = full_name.strip()
     desc = data.get("description")
     project.description = desc if isinstance(desc, str) else None
     lang = data.get("language")

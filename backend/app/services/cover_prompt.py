@@ -7,7 +7,7 @@ import json
 import re
 from dataclasses import dataclass
 
-from app.models.project import Project
+from app.domains.library import Project
 from app.services.cover_size_presets import cover_size_prompt_prefix
 from app.services.cover_style_design_analysis import format_design_analysis_for_image_prompt
 from app.services.cover_style_presets import CoverStylePreset, get_builtin_style

@@ -5,8 +5,8 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.models import Base
-from app.models.project_library import ProjectLibrary
-from app.models.tag import FolderTag, ProjectTag, Tag, TagCategory
+from app.domains.library.models.library import ProjectLibrary
+from app.domains.library.models.tag import FolderTag, ProjectTag, Tag, TagCategory
 from app.services.discovery_topic_query import (
     build_bilingual_query,
     build_multi_topic_or_query,

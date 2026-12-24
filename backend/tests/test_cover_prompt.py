@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from app.models.project import Project
+from app.domains.library.models.project import Project
 from app.services.cover_prompt import apply_size_preset_to_prompt_prefix, build_cover_prompt
 
 

@@ -7,8 +7,8 @@ from datetime import UTC, datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.project import Project
-from app.services.project_github_content import ensure_default_readme_content
+from app.domains.library.models.project import Project
+from app.domains.library.services.project_content import ensure_default_readme_content
 from app.services.settings_translation import (
     get_translation_provider_name,
     get_translation_target_lang,

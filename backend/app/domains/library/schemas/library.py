@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel
 
-from app.schemas.project import ProjectRead, TagBrief
+from app.domains.library.schemas.project import ProjectRead, TagBrief
 
 
 class FolderTreeNode(BaseModel):

@@ -222,7 +222,7 @@ async def test_post_translate_description(client: AsyncClient, monkeypatch: pyte
     def _fake_get_provider(_name: str):
         return mock
 
-    monkeypatch.setattr("app.services.project_translate.get_translation_provider", _fake_get_provider)
+    monkeypatch.setattr("app.domains.library.services.project_translate.get_translation_provider", _fake_get_provider)
 
     res = await client.post(
         f"/projects/{project_id}/translate",
@@ -244,10 +244,10 @@ async def test_post_translate_readme(client: AsyncClient, monkeypatch: pytest.Mo
     mock = _MockProvider(prefix="R:")
 
     monkeypatch.setattr(
-        "app.services.project_translate.ensure_default_readme_content",
+        "app.domains.library.services.project_translate.ensure_default_readme_content",
         _fake_ensure_readme,
     )
-    monkeypatch.setattr("app.services.project_translate.get_translation_provider", lambda _n: mock)
+    monkeypatch.setattr("app.domains.library.services.project_translate.get_translation_provider", lambda _n: mock)
 
     res = await client.post(
         f"/projects/{project_id}/translate",

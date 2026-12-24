@@ -1,6 +1,6 @@
 """project_github_content 映射逻辑单元测试。"""
 
-from app.services.project_github_content import _map_release_item
+from app.domains.library.services.project_content import _map_release_item
 
 
 def test_map_release_item_minimal() -> None:

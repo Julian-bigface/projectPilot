@@ -471,7 +471,7 @@ async def test_concurrent_create_revision_unique_indexes(
 
     from sqlalchemy.ext.asyncio import async_sessionmaker
 
-    from app.models.project_library import ProjectLibrary
+    from app.domains.library.models.library import ProjectLibrary
 
     monkeypatch.setattr(
         "app.services.readme_cover_storage.settings.content_factory_assets_dir",

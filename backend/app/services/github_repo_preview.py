@@ -9,7 +9,7 @@ import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.schemas.project_github import GithubRepoPreviewRead
+from app.domains.library import GithubRepoPreviewRead
 from app.services.github_client import repo_api_url
 from app.services.github_parse import parse_owner_repo
 from app.services.settings_github import effective_github_token, get_github_token_row

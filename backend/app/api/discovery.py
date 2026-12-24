@@ -15,7 +15,7 @@ from app.schemas.discovery import (
     DiscoveryTopicSearchMetaRead,
     TrendingRange,
 )
-from app.schemas.project_github import ProjectReadmeRead, ProjectReleasesRead
+from app.domains.library import ProjectReadmeRead, ProjectReleasesRead
 from app.services.discovery_enrich import enrich_discovery_repos_by_name, repo_from_rss_stub
 from app.services.discovery_repo_content import (
     fetch_discovery_repo_readme,

@@ -4,14 +4,14 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from pydantic import ValidationError
 
 from app.core.config import settings
-from app.models.project import Project
-from app.schemas.project_github import (
+from app.domains.library.exceptions import DependencyError
+from app.domains.library.models.project import Project
+from app.domains.library.schemas.project_github import (
     ProjectReadmeRead,
     ProjectReleaseAssetRead,
     ProjectReleaseRead,
@@ -50,10 +50,10 @@ async def _resolve_owner_repo_token(
 ) -> tuple[str, str, str]:
     token = effective_github_token(await get_github_token_row(db), settings.github_token)
     if not token:
-        raise HTTPException(status_code=status.HTTP_424_FAILED_DEPENDENCY, detail=_GITHUB_FAILED_DETAIL)
+        raise DependencyError(_GITHUB_FAILED_DETAIL)
     parsed = parse_owner_repo(project.full_name, project.github_url)
     if not parsed:
-        raise HTTPException(status_code=status.HTTP_424_FAILED_DEPENDENCY, detail=_GITHUB_FAILED_DETAIL)
+        raise DependencyError(_GITHUB_FAILED_DETAIL)
     owner, repo = parsed
     return owner, repo, token
 
@@ -80,7 +80,7 @@ async def _sync_default_readme_from_github(
 ) -> ProjectReadmeRead:
     live = await fetch_readme_from_github(owner, repo, token)
     if live is None:
-        raise HTTPException(status_code=status.HTTP_424_FAILED_DEPENDENCY, detail=_GITHUB_FAILED_DETAIL)
+        raise DependencyError(_GITHUB_FAILED_DETAIL)
 
     old_sha = project.readme_github_sha
     content_changed = old_sha is not None and live.sha != old_sha
@@ -121,9 +121,8 @@ async def fetch_project_readme(
         owner, repo, token = await _resolve_owner_repo_token(db, project)
         content = await fetch_repo_file_raw(owner, repo, token, normalized)
         if content is None:
-            raise HTTPException(
-                status_code=status.HTTP_424_FAILED_DEPENDENCY,
-                detail=f"无法获取文件 {normalized}：请确认路径存在且为 Markdown 文件。",
+            raise DependencyError(
+                f"无法获取文件 {normalized}：请确认路径存在且为 Markdown 文件。"
             )
         return ProjectReadmeRead(
             content=content,

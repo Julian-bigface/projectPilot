@@ -24,7 +24,7 @@ class _FakeProvider(LlmProvider):
 @pytest.mark.asyncio
 async def test_regenerate_uses_target_platform_in_prompt(client) -> None:
     from app.models.content_factory_draft import ContentFactoryDraft
-    from app.models.project import Project
+    from app.domains.library.models.project import Project
     from app.services.content_factory_copy import generate_single_project_copy
 
     draft = ContentFactoryDraft(

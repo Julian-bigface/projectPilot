@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from app.models.project import Project
+from app.domains.library import Project
 from app.services.cover_prompt import BuiltCoverPrompt, build_cover_prompt
 from app.services.cover_style_presets import CoverStylePreset
 

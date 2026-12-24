@@ -10,8 +10,8 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.tag import Tag, TagCategory
-from app.schemas.tag_ai import (
+from app.domains.library.models.tag import Tag, TagCategory
+from app.domains.library.schemas.tag_ai import (
     TagCategoryApplyItem,
     TagCategoryApplyResponse,
     TagCategoryProposal,
@@ -418,7 +418,7 @@ async def _process_suggest_batch(
 
 async def iter_suggest_tag_categories_from_context(ctx: _SuggestContext):
     """基于已准备的上下文逐批 yield 流式事件。"""
-    from app.schemas.tag_ai import (
+    from app.domains.library.schemas.tag_ai import (
         TagCategorySuggestStreamBatch,
         TagCategorySuggestStreamBatchStart,
         TagCategorySuggestStreamDone,

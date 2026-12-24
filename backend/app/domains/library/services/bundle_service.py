@@ -4,15 +4,16 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from fastapi import HTTPException, status
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.folder import Folder
-from app.models.project import Project
-from app.models.project_library import ProjectLibrary
-from app.models.tag import FolderTag, ProjectTag, Tag, TagCategory
-from app.schemas.folder_bundle import (
+from app.domains.library.exceptions import FolderNotFound, ValidationError
+
+from app.domains.library.models.folder import Folder
+from app.domains.library.models.project import Project
+from app.domains.library.models.library import ProjectLibrary
+from app.domains.library.models.tag import FolderTag, ProjectTag, Tag, TagCategory
+from app.domains.library.schemas.folder_bundle import (
     BUNDLE_FORMAT_VERSION,
     BUNDLE_KIND,
     BundleFolderSpec,
@@ -22,8 +23,8 @@ from app.schemas.folder_bundle import (
     FolderBundle,
     FolderBundleImportResult,
 )
-from app.schemas.project import PROJECT_STATES
-from app.services.tag_normalize import normalize_tag_name
+from app.domains.library.schemas.project import PROJECT_STATES
+from app.domains.library.rules import normalize_tag_name
 
 
 def _utcnow() -> datetime:
@@ -75,7 +76,7 @@ async def build_folder_bundle(
 ) -> FolderBundle:
     root = await db.get(Folder, root_folder_id)
     if root is None or root.project_library_id != library_id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="文件夹不存在")
+        raise FolderNotFound()
 
     lib = await db.get(ProjectLibrary, library_id)
     library_name = lib.name if lib is not None else ""
@@ -88,8 +89,8 @@ async def build_folder_bundle(
     )
     folders_by_id = {f.id: f for f in folders}
 
-    from app.services.folder_read import load_tags_map_for_folders
-    from app.services.project_read import load_tags_map_for_projects
+    from app.domains.library.queries.folder_queries import load_tags_map_for_folders
+    from app.domains.library.queries.project_queries import load_tags_map_for_projects
 
     ftags = await load_tags_map_for_folders(db, subtree_ids)
     category_ids = {t.category_id for tags in ftags.values() for t in tags if t.category_id is not None}
@@ -172,30 +173,21 @@ async def _ensure_target_parent(
         return
     parent = await db.get(Folder, target_parent_folder_id)
     if parent is None or parent.project_library_id != library_id:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="target_parent_folder_id 无效")
+        raise ValidationError("target_parent_folder_id 无效")
 
 
 def _validate_bundle(bundle: FolderBundle) -> None:
     if bundle.format_version != BUNDLE_FORMAT_VERSION or bundle.kind != BUNDLE_KIND:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="不支持的包格式或版本",
-        )
+        raise ValidationError("不支持的包格式或版本")
     keys = {f.key for f in bundle.folders}
     if len(keys) != len(bundle.folders):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="folders 中存在重复 key")
+        raise ValidationError("folders 中存在重复 key")
     for f in bundle.folders:
         if f.parent_key is not None and f.parent_key not in keys:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"文件夹 {f.key} 的 parent_key 无效",
-            )
+            raise ValidationError(f"文件夹 {f.key} 的 parent_key 无效")
     for p in bundle.projects:
         if p.folder_key is not None and p.folder_key not in keys:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"项目 {p.key} 的 folder_key 无效",
-            )
+            raise ValidationError(f"项目 {p.key} 的 folder_key 无效")
 
 
 async def _resolve_tag_id(
@@ -207,7 +199,7 @@ async def _resolve_tag_id(
     cat_key = normalize_tag_name(spec.category_name) if spec.category_name else None
     name = normalize_tag_name(spec.name)
     if not name:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="标签名不能为空")
+        raise ValidationError("标签名不能为空")
     cache_key = (name, cat_key)
     if cache_key in cache:
         return cache[cache_key]

@@ -11,11 +11,9 @@ from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_project_library
+from app.domains.library import Project, ProjectLibrary, get_project_library
 from app.core.database import get_db
 from app.models.content_factory_draft import ContentFactoryDraft
-from app.models.project import Project
-from app.models.project_library import ProjectLibrary
 from app.schemas.content_factory import (
     ContentFactoryDraftCreate,
     ContentFactoryDraftRead,

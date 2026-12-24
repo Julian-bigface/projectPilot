@@ -1,0 +1,59 @@
+"""项目库领域分层守护：薄路由不碰 SQL，外部只走门面。"""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+APP_DIR = Path(__file__).resolve().parents[1] / "app"
+LIBRARY_DIR = APP_DIR / "domains" / "library"
+LIBRARY_API_DIR = LIBRARY_DIR / "api"
+
+# 聚合导出与应用挂载允许引用内部模块；其他业务代码只能导入门面。
+_FACADE_EXCEPTIONS = {
+    APP_DIR / "models" / "__init__.py",
+    APP_DIR / "schemas" / "__init__.py",
+    APP_DIR / "main.py",
+}
+
+
+def _iter_imports(tree: ast.AST) -> list[tuple[str, ast.AST]]:
+    found: list[tuple[str, ast.AST]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                found.append((alias.name, node))
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            found.append((node.module, node))
+    return found
+
+
+def test_library_api_does_not_import_sqlalchemy_or_select() -> None:
+    violations: list[str] = []
+    for path in sorted(LIBRARY_API_DIR.glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for module, _node in _iter_imports(tree):
+            if module == "sqlalchemy" or module.startswith("sqlalchemy."):
+                violations.append(f"{path.name}: import {module}")
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                func = node.func
+                name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
+                if name == "select":
+                    violations.append(f"{path.name}:{node.lineno}: select(")
+    assert violations == []
+
+
+def test_other_modules_import_library_only_via_facade() -> None:
+    violations: list[str] = []
+    for path in sorted(APP_DIR.rglob("*.py")):
+        if LIBRARY_DIR in path.parents or path == LIBRARY_DIR:
+            continue
+        if path in _FACADE_EXCEPTIONS:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for module, node in _iter_imports(tree):
+            if module.startswith("app.domains.library."):
+                rel = path.relative_to(APP_DIR).as_posix()
+                violations.append(f"{rel}:{getattr(node, 'lineno', '?')}: {module}")
+    assert violations == []

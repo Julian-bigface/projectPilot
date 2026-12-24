@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from httpx import AsyncClient
 
-from app.services.project_github_content import _map_release_item
+from app.domains.library.services.project_content import _map_release_item
 
 
 async def _fake_github_token(_db, _project):
@@ -45,11 +45,11 @@ async def test_get_releases_returns_cache_without_github(
         ]
 
     monkeypatch.setattr(
-        "app.services.project_github_content.fetch_releases",
+        "app.domains.library.services.project_content.fetch_releases",
         _fake_fetch,
     )
     monkeypatch.setattr(
-        "app.services.project_github_content._resolve_owner_repo_token",
+        "app.domains.library.services.project_content._resolve_owner_repo_token",
         _fake_github_token,
     )
 
@@ -84,11 +84,11 @@ async def test_get_releases_fresh_syncs_from_github(
         ]
 
     monkeypatch.setattr(
-        "app.services.project_github_content.fetch_releases",
+        "app.domains.library.services.project_content.fetch_releases",
         _fake_fetch,
     )
     monkeypatch.setattr(
-        "app.services.project_github_content._resolve_owner_repo_token",
+        "app.domains.library.services.project_content._resolve_owner_repo_token",
         _fake_github_token,
     )
 
@@ -111,11 +111,11 @@ async def test_get_releases_cache_without_token(
         return [{"tag_name": "v1.0.0"}]
 
     monkeypatch.setattr(
-        "app.services.project_github_content.fetch_releases",
+        "app.domains.library.services.project_content.fetch_releases",
         _fake_fetch,
     )
     monkeypatch.setattr(
-        "app.services.project_github_content._resolve_owner_repo_token",
+        "app.domains.library.services.project_content._resolve_owner_repo_token",
         _fake_github_token,
     )
 
@@ -127,7 +127,7 @@ async def test_get_releases_cache_without_token(
         raise HTTPException(status_code=status.HTTP_424_FAILED_DEPENDENCY, detail="no token")
 
     monkeypatch.setattr(
-        "app.services.project_github_content._resolve_owner_repo_token",
+        "app.domains.library.services.project_content._resolve_owner_repo_token",
         _no_token,
     )
 
@@ -140,7 +140,7 @@ async def test_get_releases_cache_without_token(
 
 
 def test_releases_cache_fingerprint_changes_on_new_release() -> None:
-    from app.services.project_github_content import _releases_cache_fingerprint
+    from app.domains.library.services.project_content import _releases_cache_fingerprint
 
     v1 = [_map_release_item({"tag_name": "v1.0.0", "published_at": "2026-01-01T00:00:00Z"})]
     v2 = [

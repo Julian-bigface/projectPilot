@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.schemas.project_translate import (
+from app.domains.library import (
     ReadmeBlockTranslateRead,
     ReadmeBlockTranslateRequest,
     ReadmeBlocksRead,

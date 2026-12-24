@@ -9,7 +9,7 @@ from typing import Literal
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.tag import FolderTag, ProjectTag, Tag, TagCategory
+from app.domains.library import FolderTag, ProjectTag, Tag, TagCategory
 from app.services.discovery_search import build_topic_query
 from app.services.translation_ephemeral import translate_to_english_for_search
 

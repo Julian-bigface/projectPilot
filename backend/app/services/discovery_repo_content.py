@@ -8,19 +8,17 @@ from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.schemas.project_github import (
+from app.domains.library import (
     ProjectReadmeRead,
     ProjectReleaseRead,
     ProjectReleasesRead,
+    _GITHUB_FAILED_DETAIL,
+    _map_release_item,
 )
 from app.services.github_client import (
     fetch_readme_from_github,
     fetch_repo_file_raw,
     fetch_releases,
-)
-from app.services.project_github_content import (
-    _GITHUB_FAILED_DETAIL,
-    _map_release_item,
 )
 from app.services.readme_path import normalize_repo_markdown_path
 from app.services.settings_github import effective_github_token, get_github_token_row

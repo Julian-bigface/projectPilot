@@ -39,11 +39,11 @@ async def test_get_readme_returns_cache_without_github(
         return ReadmeGithubResult(content="# Live\n", sha="sha-live", path="README.md")
 
     monkeypatch.setattr(
-        "app.services.project_github_content.fetch_readme_from_github",
+        "app.domains.library.services.project_content.fetch_readme_from_github",
         _fake_fetch,
     )
     monkeypatch.setattr(
-        "app.services.project_github_content._resolve_owner_repo_token",
+        "app.domains.library.services.project_content._resolve_owner_repo_token",
         _fake_github_token,
     )
 
@@ -74,11 +74,11 @@ async def test_get_readme_fresh_syncs_from_github(
         return ReadmeGithubResult(content="# v2\n", sha="sha2", path="README.md")
 
     monkeypatch.setattr(
-        "app.services.project_github_content.fetch_readme_from_github",
+        "app.domains.library.services.project_content.fetch_readme_from_github",
         _fake_fetch,
     )
     monkeypatch.setattr(
-        "app.services.project_github_content._resolve_owner_repo_token",
+        "app.domains.library.services.project_content._resolve_owner_repo_token",
         _fake_github_token,
     )
 
@@ -105,11 +105,11 @@ async def test_readme_sha_change_clears_translation(
         return ReadmeGithubResult(content="# v2\n", sha="sha2", path="README.md")
 
     monkeypatch.setattr(
-        "app.services.project_github_content.fetch_readme_from_github",
+        "app.domains.library.services.project_content.fetch_readme_from_github",
         _fake_fetch,
     )
     monkeypatch.setattr(
-        "app.services.project_github_content._resolve_owner_repo_token",
+        "app.domains.library.services.project_content._resolve_owner_repo_token",
         _fake_github_token,
     )
 
@@ -138,11 +138,11 @@ async def test_get_readme_cache_without_token(
         return ReadmeGithubResult(content="# Cached\n", sha="sha1", path="README.md")
 
     monkeypatch.setattr(
-        "app.services.project_github_content.fetch_readme_from_github",
+        "app.domains.library.services.project_content.fetch_readme_from_github",
         _fake_fetch,
     )
     monkeypatch.setattr(
-        "app.services.project_github_content._resolve_owner_repo_token",
+        "app.domains.library.services.project_content._resolve_owner_repo_token",
         _fake_github_token,
     )
 
@@ -154,7 +154,7 @@ async def test_get_readme_cache_without_token(
         raise HTTPException(status_code=status.HTTP_424_FAILED_DEPENDENCY, detail="no token")
 
     monkeypatch.setattr(
-        "app.services.project_github_content._resolve_owner_repo_token",
+        "app.domains.library.services.project_content._resolve_owner_repo_token",
         _no_token,
     )
 

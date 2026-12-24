@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.content_factory_draft import ContentFactoryDraft
-from app.models.project import Project
+from app.domains.library import Project
 from app.schemas.content_factory import ContentFactoryCopyJson, ContentFactoryDraftRead
 from app.services.llm import get_llm_provider
 from app.services.llm.json_extract import extract_first_json_object

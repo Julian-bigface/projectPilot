@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from app.schemas.project import PROJECT_STATES, ProjectStateLiteral
+from app.domains.library.schemas.project import PROJECT_STATES, ProjectStateLiteral
 
 BUNDLE_KIND = "project_pilot.folder_bundle"
 BUNDLE_FORMAT_VERSION = 1

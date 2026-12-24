@@ -50,7 +50,7 @@ async def test_get_readme_default_and_by_path(
     calls: list[str] = []
 
     async def _fake_fetch_readme(_db, _project, *, path: str | None = None, fresh: bool = False):
-        from app.schemas.project_github import ProjectReadmeRead
+        from app.domains.library.schemas.project_github import ProjectReadmeRead
 
         if path:
             calls.append(f"path:{path}")
@@ -63,7 +63,9 @@ async def test_get_readme_default_and_by_path(
         calls.append("default")
         return ProjectReadmeRead(content="# Default\n", path=None, is_default=True, source="github")
 
-    monkeypatch.setattr("app.api.projects.fetch_project_readme", _fake_fetch_readme)
+    monkeypatch.setattr(
+        "app.domains.library.api.projects.fetch_project_readme", _fake_fetch_readme
+    )
 
     default_res = await client.get(f"/projects/{project_id}/readme")
     assert default_res.status_code == 200

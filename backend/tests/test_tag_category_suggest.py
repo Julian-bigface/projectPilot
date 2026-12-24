@@ -8,8 +8,8 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from httpx import AsyncClient
 
-from app.schemas.tag_ai import TagCategoryProposal
-from app.services.tag_category_suggest import (
+from app.domains.library.schemas.tag_ai import TagCategoryProposal
+from app.domains.library.services.tag_ai import (
     _CategoryRow,
     _TagRow,
     _coarsen_new_category_name,
@@ -114,7 +114,7 @@ async def test_suggest_maps_tags_to_categories(client: AsyncClient) -> None:
     ]
 
     with patch(
-        "app.services.tag_category_suggest._call_llm_batch",
+        "app.domains.library.services.tag_ai._call_llm_batch",
         new=AsyncMock(return_value=proposals),
     ):
         res = await client.post(
@@ -146,7 +146,7 @@ async def test_suggest_stream_ndjson(client: AsyncClient) -> None:
     ]
 
     with patch(
-        "app.services.tag_category_suggest._call_llm_batch",
+        "app.domains.library.services.tag_ai._call_llm_batch",
         new=AsyncMock(return_value=proposals),
     ):
         async with client.stream(
