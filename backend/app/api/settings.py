@@ -47,7 +47,9 @@ from app.services.settings_github import (
     set_github_token_row,
 )
 from app.services.settings_translation import (
+    get_auto_translate_descriptions,
     resolve_translation_settings_for_read,
+    set_auto_translate_descriptions,
     set_translation_target_lang,
 )
 from app.services.translation import SUPPORTED_TARGET_LANGS, get_translation_provider
@@ -119,33 +121,36 @@ async def post_github_test(
     return GithubTestResponse(ok=ok, message=msg)
 
 
-@router.get("/translation", response_model=TranslationSettingsRead)
-async def get_translation_settings(db: AsyncSession = Depends(get_db)) -> TranslationSettingsRead:
+async def _translation_settings_read(db: AsyncSession) -> TranslationSettingsRead:
     provider, target_lang = await resolve_translation_settings_for_read(db)
     return TranslationSettingsRead(
         provider=provider,
         target_lang=target_lang,
         supported_target_langs=list(SUPPORTED_TARGET_LANGS),
+        auto_translate_descriptions=await get_auto_translate_descriptions(db),
     )
+
+
+@router.get("/translation", response_model=TranslationSettingsRead)
+async def get_translation_settings(db: AsyncSession = Depends(get_db)) -> TranslationSettingsRead:
+    return await _translation_settings_read(db)
 
 
 @router.put("/translation", response_model=TranslationSettingsRead)
 async def put_translation_settings(
     body: TranslationSettingsUpdate, db: AsyncSession = Depends(get_db)
 ) -> TranslationSettingsRead:
-    if body.target_lang.strip() not in SUPPORTED_TARGET_LANGS:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"target_lang 须为: {', '.join(SUPPORTED_TARGET_LANGS)}",
-        )
-    await set_translation_target_lang(db, body.target_lang)
+    if body.target_lang is not None:
+        if body.target_lang.strip() not in SUPPORTED_TARGET_LANGS:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"target_lang 须为: {', '.join(SUPPORTED_TARGET_LANGS)}",
+            )
+        await set_translation_target_lang(db, body.target_lang)
+    if body.auto_translate_descriptions is not None:
+        await set_auto_translate_descriptions(db, body.auto_translate_descriptions)
     await db.commit()
-    provider, target_lang = await resolve_translation_settings_for_read(db)
-    return TranslationSettingsRead(
-        provider=provider,
-        target_lang=target_lang,
-        supported_target_langs=list(SUPPORTED_TARGET_LANGS),
-    )
+    return await _translation_settings_read(db)
 
 
 @router.post("/translation/test", response_model=TranslationTestResponse)

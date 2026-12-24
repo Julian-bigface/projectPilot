@@ -5075,6 +5075,48 @@
         }
       }
     },
+    "/api/translation/translate-texts": {
+      "post": {
+        "tags": [
+          "translation"
+        ],
+        "summary": "Post Translate Texts",
+        "description": "批量翻译纯文本（先查本地缓存）；单条失败返回 null，不影响其余条目。",
+        "operationId": "post_translate_texts_api_translation_translate_texts_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchTextTranslateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchTextTranslateRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/translation/readme-blocks": {
       "post": {
         "tags": [
@@ -5099,6 +5141,48 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ReadmeBlocksRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/translation/readme-blocks/cached": {
+      "post": {
+        "tags": [
+          "translation"
+        ],
+        "summary": "Post Readme Blocks Cached",
+        "description": "切分 README 段落并附带本地已缓存的译文（不发起翻译）。",
+        "operationId": "post_readme_blocks_cached_api_translation_readme_blocks_cached_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlainTextTranslateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CachedReadmeBlocksRead"
                 }
               }
             }
@@ -5651,6 +5735,66 @@
         ],
         "title": "AiTestResponse"
       },
+      "BatchTextTranslateItem": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "translated": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Translated",
+            "description": "翻译失败或原文为空时为 null"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source"
+        ],
+        "title": "BatchTextTranslateItem"
+      },
+      "BatchTextTranslateRead": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BatchTextTranslateItem"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "BatchTextTranslateRead"
+      },
+      "BatchTextTranslateRequest": {
+        "properties": {
+          "contents": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Contents",
+            "description": "待翻译的纯文本列表"
+          }
+        },
+        "type": "object",
+        "required": [
+          "contents"
+        ],
+        "title": "BatchTextTranslateRequest"
+      },
       "Body_post_cover_style_reference_upload_api_project_libraries__library_id__content_factory_cover_styles_reference_upload_post": {
         "properties": {
           "file": {
@@ -5945,6 +6089,34 @@
           "name"
         ],
         "title": "BundleTagSpec"
+      },
+      "CachedReadmeBlocksRead": {
+        "properties": {
+          "blocks": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Blocks"
+          },
+          "translated": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Translated",
+            "description": "与 blocks 一一对应；null 表示本地尚无该段译文"
+          }
+        },
+        "type": "object",
+        "title": "CachedReadmeBlocksRead"
       },
       "ColorStrategy": {
         "properties": {
@@ -8123,6 +8295,18 @@
               }
             ],
             "title": "Description"
+          },
+          "description_translated": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description Translated",
+            "description": "本地缓存中当前目标语言的简介译文；未翻译过时为 null"
           },
           "stars": {
             "type": "integer",
@@ -10598,6 +10782,12 @@
             "type": "array",
             "title": "Supported Target Langs",
             "description": "可选目标语言列表"
+          },
+          "auto_translate_descriptions": {
+            "type": "boolean",
+            "title": "Auto Translate Descriptions",
+            "description": "发现频道列表是否自动翻译简介并默认显示译文",
+            "default": true
           }
         },
         "type": "object",
@@ -10610,16 +10800,31 @@
       "TranslationSettingsUpdate": {
         "properties": {
           "target_lang": {
-            "type": "string",
-            "maxLength": 16,
-            "minLength": 2,
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 16,
+                "minLength": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Target Lang"
+          },
+          "auto_translate_descriptions": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auto Translate Descriptions"
           }
         },
         "type": "object",
-        "required": [
-          "target_lang"
-        ],
         "title": "TranslationSettingsUpdate"
       },
       "TranslationTestResponse": {

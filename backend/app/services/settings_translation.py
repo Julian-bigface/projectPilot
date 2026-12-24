@@ -13,6 +13,7 @@ from app.services.translation import (
 
 PROVIDER_SETTING_KEY = "translation_provider"
 TARGET_LANG_SETTING_KEY = "translation_target_lang"
+AUTO_TRANSLATE_DESCRIPTIONS_KEY = "translation_auto_descriptions"
 
 
 async def _get_setting(db: AsyncSession, key: str) -> str | None:
@@ -53,6 +54,17 @@ async def get_translation_target_lang(db: AsyncSession) -> str:
 async def set_translation_target_lang(db: AsyncSession, target_lang: str) -> None:
     normalized = normalize_target_lang(target_lang)
     await _set_setting(db, TARGET_LANG_SETTING_KEY, normalized)
+
+
+async def get_auto_translate_descriptions(db: AsyncSession) -> bool:
+    raw = await _get_setting(db, AUTO_TRANSLATE_DESCRIPTIONS_KEY)
+    if raw is None:
+        return True
+    return raw.lower() not in {"0", "false", "off"}
+
+
+async def set_auto_translate_descriptions(db: AsyncSession, enabled: bool) -> None:
+    await _set_setting(db, AUTO_TRANSLATE_DESCRIPTIONS_KEY, "true" if enabled else "false")
 
 
 async def resolve_translation_settings_for_read(

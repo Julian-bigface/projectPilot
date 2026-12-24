@@ -344,6 +344,7 @@ async def init_db() -> None:
         await conn.run_sync(_migrate_sqlite_add_project_readme_cache_columns)
         await conn.run_sync(_migrate_sqlite_add_project_releases_cache_columns)
         await conn.run_sync(_migrate_sqlite_discovery_cache_tables)
+        await conn.run_sync(_prune_sqlite_discovery_search_cache)
         await conn.run_sync(_migrate_sqlite_content_factory_drafts)
         await conn.run_sync(_migrate_sqlite_content_factory_cover_styles)
         await conn.run_sync(_migrate_sqlite_cover_styles_global_scope)
@@ -392,6 +393,66 @@ def _migrate_sqlite_discovery_cache_tables(sync_conn) -> None:
                 ")"
             )
         )
+    if not insp.has_table("discovery_trending_history"):
+        sync_conn.execute(
+            text(
+                "CREATE TABLE discovery_trending_history ("
+                "range TEXT NOT NULL, "
+                "period_key TEXT NOT NULL, "
+                "payload_json TEXT NOT NULL, "
+                "fetched_at TEXT NOT NULL, "
+                "PRIMARY KEY (range, period_key)"
+                ")"
+            )
+        )
+    if not insp.has_table("discovery_repo_content"):
+        sync_conn.execute(
+            text(
+                "CREATE TABLE discovery_repo_content ("
+                "full_name TEXT NOT NULL, "
+                "kind TEXT NOT NULL, "
+                "payload_json TEXT NOT NULL, "
+                "fetched_at TEXT NOT NULL, "
+                "PRIMARY KEY (full_name, kind)"
+                ")"
+            )
+        )
+    if not insp.has_table("translation_cache"):
+        sync_conn.execute(
+            text(
+                "CREATE TABLE translation_cache ("
+                "source_hash TEXT NOT NULL, "
+                "kind TEXT NOT NULL, "
+                "target_lang TEXT NOT NULL, "
+                "provider TEXT NOT NULL, "
+                "source_text TEXT NOT NULL, "
+                "translated_text TEXT NOT NULL, "
+                "created_at TEXT NOT NULL, "
+                "PRIMARY KEY (source_hash, kind, target_lang, provider)"
+                ")"
+            )
+        )
+
+
+DISCOVERY_SEARCH_CACHE_RETENTION_DAYS = 7
+
+
+def _prune_sqlite_discovery_search_cache(sync_conn) -> None:
+    """搜索类频道按 query/页码各占一行，只增不减；启动时删掉超过保留期的行。"""
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import inspect, text
+
+    if not inspect(sync_conn).has_table("discovery_feed_cache"):
+        return
+    cutoff = datetime.now(UTC) - timedelta(days=DISCOVERY_SEARCH_CACHE_RETENTION_DAYS)
+    sync_conn.execute(
+        text(
+            "DELETE FROM discovery_feed_cache "
+            "WHERE cache_key LIKE 'search:%' AND cached_at < :cutoff"
+        ),
+        {"cutoff": cutoff.isoformat()},
+    )
 
 
 def _migrate_sqlite_content_factory_drafts(sync_conn) -> None:

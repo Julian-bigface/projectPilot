@@ -1,7 +1,18 @@
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import text
+
+from app.services.discovery_history import (
+    list_trending_history,
+    record_trending_history,
+    trending_period_key,
+)
+from app.services.translation_cache import store_many
 
 from app.services.discovery_enrich import (
     _merge_enriched,
@@ -58,6 +69,20 @@ SAMPLE_RSS_V2 = """<?xml version="1.0" encoding="UTF-8"?>
   </channel>
 </rss>
 """
+
+
+@asynccontextmanager
+async def _session():
+    """取 client fixture 覆盖后的测试库会话，用于直接读写 SQLite。"""
+    from app.core.database import get_db
+    from app.main import app
+
+    gen = app.dependency_overrides[get_db]()
+    session = await gen.__anext__()
+    try:
+        yield session
+    finally:
+        await gen.aclose()
 
 
 def test_trending_and_most_popular_ttl_one_hour():
@@ -441,6 +466,45 @@ async def test_discovery_repo_readme_ok(
 
 
 @pytest.mark.asyncio
+async def test_discovery_repo_readme_cached_and_fresh_bypass(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.core.config import settings
+    from app.services.github_client import ReadmeGithubResult
+
+    monkeypatch.setattr(settings, "github_token", "test-token")
+    calls = 0
+
+    async def fake_readme(owner: str, repo: str, token: str):  # noqa: ARG001
+        nonlocal calls
+        calls += 1
+        return ReadmeGithubResult(content=f"# v{calls}", sha="abc", path="README.md")
+
+    monkeypatch.setattr("app.services.discovery_repo_content.fetch_readme_from_github", fake_readme)
+
+    first = (await client.get("/discovery/repos/foo/bar/readme")).json()
+    second = (await client.get("/discovery/repos/foo/bar/readme")).json()
+    assert calls == 1
+    assert first["source"] == "github"
+    assert second["source"] == "cache"
+    assert second["content"] == "# v1"
+
+    fresh = (await client.get("/discovery/repos/foo/bar/readme?fresh=true")).json()
+    assert calls == 2
+    assert fresh["content"] == "# v2"
+
+    async with _session() as db:
+        await db.execute(
+            text("UPDATE discovery_repo_content SET fetched_at = :at"),
+            {"at": (datetime.now(UTC) - timedelta(hours=25)).isoformat()},
+        )
+        await db.commit()
+    expired = (await client.get("/discovery/repos/foo/bar/readme")).json()
+    assert calls == 3
+    assert expired["source"] == "github"
+
+
+@pytest.mark.asyncio
 async def test_discovery_repo_releases_ok(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -473,3 +537,120 @@ async def test_discovery_repo_releases_ok(
     assert len(data["items"]) == 1
     assert data["items"][0]["tag_name"] == "v1.0.0"
     assert data["source"] == "github"
+
+    cached = (await client.get("/discovery/repos/foo/bar/releases")).json()
+    assert cached["source"] == "cache"
+    assert cached["items"][0]["tag_name"] == "v1.0.0"
+
+
+def test_trending_period_key():
+    at = datetime(2026, 12, 24, 23, 30, tzinfo=UTC)
+    assert trending_period_key("daily", at) == "2026-12-24"
+    assert trending_period_key("weekly", at) == "2026-W52"
+    assert trending_period_key("monthly", at) == "2026-12"
+    # ISO 周跨年：2027-01-01 属于 2026 年第 53 周
+    assert trending_period_key("weekly", datetime(2027, 1, 1, tzinfo=UTC)) == "2026-W53"
+
+
+@pytest.mark.asyncio
+async def test_trending_history_overwrites_same_period_and_appends_new(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    call = 0
+
+    async def fake_fetch(_time_range: str) -> str:
+        nonlocal call
+        call += 1
+        return SAMPLE_RSS if call == 1 else SAMPLE_RSS_V2
+
+    monkeypatch.setattr("app.services.discovery_trending.fetch_trending_rss_xml", fake_fetch)
+
+    await client.get("/discovery/trending?range=daily&fresh=true")
+    await client.get("/discovery/trending?range=daily&fresh=true")
+
+    async with _session() as db:
+        history = await list_trending_history(db, "daily")
+        assert len(history) == 1
+        assert [e.full_name for e in history[0][1]] == ["new/repo", "foo/bar"]
+
+        await record_trending_history(
+            db,
+            "daily",
+            parse_trending_rss_xml(SAMPLE_RSS),
+            at=datetime(2020, 1, 1, tzinfo=UTC),
+        )
+        history = await list_trending_history(db, "daily")
+        assert [period for period, _ in history][-1] == "2020-01-01"
+        assert len(history) == 2
+
+
+@pytest.mark.asyncio
+async def test_search_channel_backfills_cached_translation(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "github_token", "test-token")
+
+    async def fake_search(query, token, *, sort, page, per_page):  # noqa: ARG001
+        return {
+            "total_count": 2,
+            "items": [
+                {
+                    "full_name": "foo/bar",
+                    "name": "bar",
+                    "html_url": "https://github.com/foo/bar",
+                    "description": "Hello tool",
+                    "stargazers_count": 10,
+                    "owner": {"login": "foo"},
+                },
+                {
+                    "full_name": "acme/demo",
+                    "name": "demo",
+                    "html_url": "https://github.com/acme/demo",
+                    "description": "Untranslated",
+                    "stargazers_count": 5,
+                    "owner": {"login": "acme"},
+                },
+            ],
+        }
+
+    monkeypatch.setattr("app.services.discovery_search.search_repositories", fake_search)
+
+    async with _session() as db:
+        await store_many(db, "text", {"Hello tool": "你好工具"}, "zh-CN", "google")
+
+    res = await client.get("/discovery/most-popular")
+    assert res.status_code == 200
+    items = res.json()["items"]
+    assert items[0]["description_translated"] == "你好工具"
+    assert items[1]["description_translated"] is None
+
+
+@pytest.mark.asyncio
+async def test_prune_discovery_search_cache_keeps_recent_and_trending(client: AsyncClient) -> None:
+    from app.core.database import _prune_sqlite_discovery_search_cache
+
+    old = (datetime.now(UTC) - timedelta(days=30)).isoformat()
+    recent = datetime.now(UTC).isoformat()
+    async with _session() as db:
+        for key, at in [
+            ("search:topic:old:p1:pp20", old),
+            ("search:topic:new:p1:pp20", recent),
+            ("trending:weekly", old),
+        ]:
+            await db.execute(
+                text(
+                    "INSERT INTO discovery_feed_cache (cache_key, payload_json, cached_at) "
+                    "VALUES (:k, '[]', :at)"
+                ),
+                {"k": key, "at": at},
+            )
+        await db.commit()
+        await db.run_sync(lambda s: _prune_sqlite_discovery_search_cache(s.connection()))
+        await db.commit()
+        keys = {
+            row[0]
+            for row in (await db.execute(text("SELECT cache_key FROM discovery_feed_cache"))).fetchall()
+        }
+    assert keys == {"search:topic:new:p1:pp20", "trending:weekly"}

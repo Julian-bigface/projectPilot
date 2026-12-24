@@ -280,6 +280,80 @@ async def test_post_translate_text_ephemeral(
 
 
 @pytest.mark.asyncio
+async def test_translate_text_uses_local_cache(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mock = _MockProvider(prefix="ZH:")
+    monkeypatch.setattr("app.services.translation_ephemeral.get_translation_provider", lambda _n: mock)
+
+    for _ in range(2):
+        res = await client.post("/translation/translate-text", json={"content": "Hello cache"})
+        assert res.status_code == 200
+        assert res.json()["translated"] == "ZH:Hello cache"
+    assert len(mock.calls) == 1
+
+
+class _FlakyProvider(_MockProvider):
+    def translate(self, text: str, source_lang: str, target_lang: str) -> str:
+        if "bad" in text:
+            raise TranslationError("rate limited")
+        return super().translate(text, source_lang, target_lang)
+
+
+@pytest.mark.asyncio
+async def test_translate_texts_batch_partial_failure_and_cache(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mock = _FlakyProvider(prefix="ZH:")
+    monkeypatch.setattr("app.services.translation_ephemeral.get_translation_provider", lambda _n: mock)
+
+    res = await client.post(
+        "/translation/translate-texts",
+        json={"contents": ["Hello", "bad one", "Hello", "World"]},
+    )
+    assert res.status_code == 200
+    items = res.json()["items"]
+    assert [i["translated"] for i in items] == ["ZH:Hello", None, "ZH:Hello", "ZH:World"]
+    assert [i["source"] for i in items] == ["Hello", "bad one", "Hello", "World"]
+    calls_after_first = len(mock.calls)
+    assert calls_after_first == 2
+
+    res2 = await client.post("/translation/translate-texts", json={"contents": ["World", "Hello"]})
+    assert [i["translated"] for i in res2.json()["items"]] == ["ZH:World", "ZH:Hello"]
+    assert len(mock.calls) == calls_after_first
+
+
+@pytest.mark.asyncio
+async def test_readme_blocks_cached_partial_hit(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mock = _MockProvider(prefix="R:")
+    monkeypatch.setattr("app.services.translation_ephemeral.get_translation_provider", lambda _n: mock)
+
+    res = await client.post("/translation/translate-readme-block", json={"content": "First para."})
+    assert res.status_code == 200
+
+    md = "First para.\n\nSecond para.\n\n```python\nx = 1\n```"
+    res = await client.post("/translation/readme-blocks/cached", json={"content": md})
+    assert res.status_code == 200
+    data = res.json()
+    assert data["blocks"] == ["First para.", "Second para.", "```python\nx = 1\n```"]
+    assert data["translated"] == ["R:First para.", None, "```python\nx = 1\n```"]
+
+
+@pytest.mark.asyncio
+async def test_settings_translation_auto_translate_toggle(client: AsyncClient) -> None:
+    res = await client.get("/settings/translation")
+    assert res.json()["auto_translate_descriptions"] is True
+
+    res = await client.put("/settings/translation", json={"auto_translate_descriptions": False})
+    assert res.status_code == 200
+    body = res.json()
+    assert body["auto_translate_descriptions"] is False
+    assert body["target_lang"] == "zh-CN"
+
+
+@pytest.mark.asyncio
 async def test_post_translate_text_empty_rejected(client: AsyncClient) -> None:
     res = await client.post("/translation/translate-text", json={"content": "   "})
     assert res.status_code == 422

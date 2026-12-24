@@ -9,11 +9,20 @@ from app.domains.library import (
     ReadmeBlockTranslateRequest,
     ReadmeBlocksRead,
 )
-from app.schemas.translation import PlainTextTranslateRead, PlainTextTranslateRequest
+from app.schemas.translation import (
+    BatchTextTranslateItem,
+    BatchTextTranslateRead,
+    BatchTextTranslateRequest,
+    CachedReadmeBlocksRead,
+    PlainTextTranslateRead,
+    PlainTextTranslateRequest,
+)
 from app.services.translation_ephemeral import (
     list_readme_blocks_ephemeral,
+    list_readme_blocks_with_cache,
     translate_plain_text_ephemeral,
     translate_readme_block_ephemeral,
+    translate_texts_batch,
 )
 from app.services.translation.provider import TranslationError
 
@@ -40,9 +49,34 @@ async def post_translate_text(
     return PlainTextTranslateRead(translated=translated)
 
 
+@router.post("/translate-texts", response_model=BatchTextTranslateRead)
+async def post_translate_texts(
+    body: BatchTextTranslateRequest,
+    db: AsyncSession = Depends(get_db),
+) -> BatchTextTranslateRead:
+    """批量翻译纯文本（先查本地缓存）；单条失败返回 null，不影响其余条目。"""
+    translated = await translate_texts_batch(db, body.contents)
+    return BatchTextTranslateRead(
+        items=[
+            BatchTextTranslateItem(source=source, translated=result)
+            for source, result in zip(body.contents, translated, strict=True)
+        ]
+    )
+
+
 @router.post("/readme-blocks", response_model=ReadmeBlocksRead)
 async def post_readme_blocks_ephemeral(body: PlainTextTranslateRequest) -> ReadmeBlocksRead:
     return ReadmeBlocksRead(blocks=list_readme_blocks_ephemeral(body.content))
+
+
+@router.post("/readme-blocks/cached", response_model=CachedReadmeBlocksRead)
+async def post_readme_blocks_cached(
+    body: PlainTextTranslateRequest,
+    db: AsyncSession = Depends(get_db),
+) -> CachedReadmeBlocksRead:
+    """切分 README 段落并附带本地已缓存的译文（不发起翻译）。"""
+    blocks, translated = await list_readme_blocks_with_cache(db, body.content)
+    return CachedReadmeBlocksRead(blocks=blocks, translated=translated)
 
 
 @router.post("/translate-readme-block", response_model=ReadmeBlockTranslateRead)

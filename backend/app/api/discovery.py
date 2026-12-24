@@ -28,10 +28,16 @@ from app.services.discovery_search import (
     fetch_search_channel_page,
 )
 from app.services.discovery_topic_query import TopicSearchMeta, resolve_topic_search
+from app.services.discovery_translations import attach_description_translations
 from app.services.discovery_trending import fetch_trending_page
 from app.services.settings_github import effective_github_token, get_github_token_row
 
 router = APIRouter()
+
+
+async def _with_translations(db: AsyncSession, page: DiscoveryPageRead) -> DiscoveryPageRead:
+    items = await attach_description_translations(db, page.items)
+    return page.model_copy(update={"items": items})
 
 _GITHUB_TOKEN_DETAIL = (
     "需要配置 GitHub Token 才能使用此发现频道。请在设置中配置 Token。"
@@ -62,7 +68,7 @@ async def discovery_trending(
 ) -> DiscoveryPageRead:
     per_page = _clamp_per_page(per_page)
     try:
-        return await fetch_trending_page(
+        page_read = await fetch_trending_page(
             db,
             time_range=range,
             page=page,
@@ -79,6 +85,7 @@ async def discovery_trending(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"趋势 RSS 解析失败：{err}",
         ) from err
+    return await _with_translations(db, page_read)
 
 
 @router.post("/repos/enrich", response_model=DiscoveryEnrichRead)
@@ -112,6 +119,7 @@ async def discovery_repos_enrich(
             stubs[fn] = stubs[fn].model_copy(update={"name": entry.name})
 
     enriched = await enrich_discovery_repos_by_name(db, entries, stubs, token)
+    enriched = await attach_description_translations(db, enriched)
     return DiscoveryEnrichRead(items=enriched, fetched_at=datetime.now(UTC))
 
 
@@ -149,7 +157,7 @@ async def discovery_hot_release(
     token = await _require_github_token(db)
     query = build_hot_release_query()
     try:
-        return await fetch_search_channel_page(
+        page_read = await fetch_search_channel_page(
             db,
             channel="hot-release",
             query=query,
@@ -164,6 +172,7 @@ async def discovery_hot_release(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=str(err),
         ) from err
+    return await _with_translations(db, page_read)
 
 
 @router.get("/most-popular", response_model=DiscoveryPageRead)
@@ -177,7 +186,7 @@ async def discovery_most_popular(
     token = await _require_github_token(db)
     query = build_most_popular_query()
     try:
-        return await fetch_search_channel_page(
+        page_read = await fetch_search_channel_page(
             db,
             channel="most-popular",
             query=query,
@@ -193,6 +202,7 @@ async def discovery_most_popular(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=str(err),
         ) from err
+    return await _with_translations(db, page_read)
 
 
 def _topic_search_meta_to_read(meta: TopicSearchMeta) -> DiscoveryTopicSearchMetaRead:
@@ -232,4 +242,5 @@ async def discovery_topic(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=str(err),
         ) from err
+    page_read = await _with_translations(db, page_read)
     return page_read.model_copy(update={"search_meta": _topic_search_meta_to_read(search_meta)})

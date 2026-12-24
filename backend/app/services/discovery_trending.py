@@ -15,6 +15,7 @@ from app.services.discovery_cache import (
     trending_feed_cache_key,
 )
 from app.services.discovery_enrich import repo_from_rss_stub
+from app.services.discovery_history import record_trending_history
 from app.services.discovery_snapshot import (
     apply_trending_deltas,
     compute_trending_deltas,
@@ -107,6 +108,7 @@ async def load_trending_feed(
     xml_text = await fetch_trending_rss_xml(time_range)
     all_items = parse_trending_rss_xml(xml_text)
     await set_feed_cache(db, cache_key, all_items)
+    await record_trending_history(db, time_range, all_items)
     return all_items
 
 

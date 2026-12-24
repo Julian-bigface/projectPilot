@@ -12,10 +12,15 @@ class TranslationSettingsRead(BaseModel):
         default_factory=lambda: list(SUPPORTED_TARGET_LANGS),
         description="可选目标语言列表",
     )
+    auto_translate_descriptions: bool = Field(
+        True,
+        description="发现频道列表是否自动翻译简介并默认显示译文",
+    )
 
 
 class TranslationSettingsUpdate(BaseModel):
-    target_lang: str = Field(..., min_length=2, max_length=16)
+    target_lang: str | None = Field(None, min_length=2, max_length=16)
+    auto_translate_descriptions: bool | None = None
 
 
 class TranslationTestResponse(BaseModel):

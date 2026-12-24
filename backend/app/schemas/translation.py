@@ -17,3 +17,24 @@ class PlainTextTranslateRequest(BaseModel):
 
 class PlainTextTranslateRead(BaseModel):
     translated: str
+
+
+class BatchTextTranslateRequest(BaseModel):
+    contents: list[str] = Field(..., min_length=1, max_length=50, description="待翻译的纯文本列表")
+
+
+class BatchTextTranslateItem(BaseModel):
+    source: str
+    translated: str | None = Field(None, description="翻译失败或原文为空时为 null")
+
+
+class BatchTextTranslateRead(BaseModel):
+    items: list[BatchTextTranslateItem]
+
+
+class CachedReadmeBlocksRead(BaseModel):
+    blocks: list[str] = Field(default_factory=list)
+    translated: list[str | None] = Field(
+        default_factory=list,
+        description="与 blocks 一一对应；null 表示本地尚无该段译文",
+    )

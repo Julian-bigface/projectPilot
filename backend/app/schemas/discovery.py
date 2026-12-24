@@ -35,6 +35,10 @@ class DiscoveryRepoRead(BaseModel):
     github_url: str
     html_url: str
     description: str | None = None
+    description_translated: str | None = Field(
+        default=None,
+        description="本地缓存中当前目标语言的简介译文；未翻译过时为 null",
+    )
     stars: int = Field(default=0, ge=0)
     forks: int = Field(default=0, ge=0)
     language: str | None = None
