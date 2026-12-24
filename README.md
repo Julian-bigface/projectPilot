@@ -4,11 +4,13 @@
 
 **本地 GitHub 项目探索 + 整理 + 内容工厂 一体化工具**
 
-FastAPI + SQLite · Web UI（React + Refine + shadcn/ui）· AI Agent Loop
+Tauri 桌面应用 · FastAPI + SQLite · React + Refine + shadcn/ui · AI Agent Loop
 
 [✨ Features](#features) · [📸 Screenshots](#screenshots) · [🚀 Quick Start](#quick-start) · [🏛️ Architecture](#architecture)
 
 > 本地 GitHub 项目探索管理工具：**发现 → 资料库整理 → 项目详情 → 内容工厂（可选推广创作）**。
+>
+> 以 **Windows 桌面应用** 形式分发：Tauri 只做轻量外壳，用 WebView 显示前端，业务全部由内置的本地 FastAPI 服务完成；支持**在线自动更新**。
 
 ## ✨ Features
 
@@ -97,54 +99,90 @@ FastAPI + SQLite · Web UI（React + Refine + shadcn/ui）· AI Agent Loop
 
 ## 🚀 Quick Start
 
-环境要求：
+### 普通用户：安装桌面版
 
-- **Python** 3.11+
-- **Node.js** 20+ LTS
+下载 `ProjectPilot_<版本>_x64-setup.exe` 安装即可，无需 Python / Node.js。数据保存在 `%LOCALAPPDATA%\ProjectPilot\`（数据库、日志、缓存），卸载重装不丢失。
+
+应用启动后会自动检查新版本，也可以在左下角头像菜单点 **检查更新**；确认后自动下载、安装并重启。
+
+### 开发者：从源码运行
+
+环境要求：**Python** 3.11+、**Node.js** 20+ LTS；桌面壳还需要 **Rust**（stable）与 WebView2（Windows 10/11 自带）。
 
 ```powershell
-# 1. 后端
 git clone https://github.com/<your-org>/project-pilot.git
 cd project-pilot
-cd backend
-python -m pip install -e ".[dev]"
-copy .env.example .env
-uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 
-# 2. 前端（新开终端）
-cd frontend
-npm install
-npm run dev
+# 一次性安装依赖
+cd backend; python -m pip install -e ".[dev]"; copy .env.example .env; cd ..
+cd frontend; npm install; cd ..
+
+# 桌面开发（推荐）：同时启动 FastAPI(:8000) + Vite(:5273) + Tauri 窗口，关闭窗口即停止后端
+powershell -ExecutionPolicy Bypass -File scripts/dev-desktop.ps1
 ```
 
-打开浏览器访问 [http://localhost:5273](http://localhost:5273)（开发服务器默认端口；若被占用会自动顺延），后端 API 文档在 [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)。
+只调前端 / 后端时也可以不开 Tauri，直接在浏览器里开发：
+
+```powershell
+# 终端 1：后端
+cd backend; uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+# 终端 2：前端，然后打开 http://localhost:5273
+cd frontend; npm run dev
+```
+
+后端 API 文档在 [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)。
 
 ## 🏛️ Architecture
 
 ```
-┌─────────────────────────────────────────────────────┐
-│                       Web UI                        │
-│  React + Vite + TypeScript + Refine + shadcn/ui     │
-│           /libraries  /discovery  /content-factory │
-└──────────────────────┬──────────────────────────────┘
-                       │ /api/* （统一出口）
-┌──────────────────────┴──────────────────────────────┐
-│                    FastAPI                          │
-│   api/  routes  schemas/  Pydantic  OpenAPI          │
-│   services/  业务逻辑（library / discovery /         │
-│                  content_factory / agent / 翻译）    │
-│   models/  ORM (SQLAlchemy)                          │
-│   core/   config + database (SQLite)                 │
-└──────────────────────┬──────────────────────────────┘
-                       │
-              ┌────────┴────────┐
-              │     SQLite      │
-              │   kanban.db     │
-              │   state.db      │
-              └─────────────────┘
+┌─────────────────────── Tauri 桌面壳（Rust，src-tauri/）───────────────────────┐
+│  · 单实例、窗口、外链交给系统浏览器、在线更新（tauri-plugin-updater）          │
+│  · 启动时拉起 sidecar，等待 /health 版本一致后再打开 WebView                   │
+│                                                                              │
+│   ┌──────────────── WebView ────────────────┐                                │
+│   │  React + Vite + TS + Refine + shadcn/ui │  ← 页面与 /api 同源加载         │
+│   └───────────────────┬─────────────────────┘                                │
+└───────────────────────┼──────────────────────────────────────────────────────┘
+                        │ http://127.0.0.1:38472  （页面静态文件 + /api/*）
+┌───────────────────────┴──────────────────────────────────────────────────────┐
+│  FastAPI sidecar（backend/，PyInstaller 打包为 project-pilot-api.exe）        │
+│   api/ 路由 · schemas/ Pydantic · services/ 业务 · models/ SQLAlchemy        │
+└───────────────────────┬──────────────────────────────────────────────────────┘
+                        │
+               SQLite  %LOCALAPPDATA%\ProjectPilot\database\project_pilot.db
 ```
 
-产品架构见上方示意图；更细的设计稿与实现计划仅在本地 `docs/` 维护（不上 GitHub）。
+- **Tauri 只做外壳**：不承载业务逻辑，前端也不依赖 Tauri IPC；所有能力都是 FastAPI 的 REST 接口（OpenAPI 契约见 [`contracts/`](contracts/README.md)）。
+- **同一套前端两种跑法**：桌面版由 sidecar 托管 `frontend/dist`；开发时由 Vite 提供页面并把 `/api` 代理到 `:8000`。
+
+| 运行形态 | 页面来源 | 后端 | 启动方式 |
+|----------|----------|------|----------|
+| 桌面安装包 | sidecar `:38472` | 内置 `project-pilot-api.exe`（自动拉起） | 双击应用 |
+| 桌面开发 | Vite `:5273` | uvicorn `:8000` | `scripts/dev-desktop.ps1` |
+| 浏览器开发 | Vite `:5273` | uvicorn `:8000` | 两个终端分别启动 |
+
+## 📦 Release & Auto Update
+
+桌面版通过 Tauri updater 在线更新：应用读取服务器上的 `latest.json`，发现更高版本后下载安装包、校验签名并静默安装。
+
+**首次配置（只做一次）**
+
+1. 生成签名密钥：`powershell -ExecutionPolicy Bypass -File scripts/new-updater-key.ps1`。公钥自动写入 [`src-tauri/tauri.conf.json`](src-tauri/tauri.conf.json)，私钥保存在 `~/.tauri/project-pilot.key`。**私钥务必备份且不要提交**，丢失后已安装的客户端将无法再接收更新。
+2. 把 `tauri.conf.json` 中 `plugins.updater.endpoints` 改成你的服务器地址，如 `https://your-server/project-pilot/latest.json`。
+
+**每次发版**
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/bump-version.ps1 -Version 0.3.0   # 同步 5 处版本号 + 刷新 OpenAPI
+# 在 CHANGELOG.md 写好 ## [0.3.0] 段落（会作为更新说明展示给用户）
+powershell -ExecutionPolicy Bypass -File scripts/build-desktop.ps1                  # 构建 + 签名 + 生成更新包
+```
+
+把 `release-artifacts/update/` 下的 3 个文件（安装包、`.sig`、`latest.json`）上传到 endpoint 所在目录即可，客户端下次启动或手动检查时就会提示更新。
+
+> 第一个带更新功能的版本需要用户手动安装一次，之后即可在线升级。
+
+更细的设计稿与实现计划仅在本地 `docs/` 维护（不上 GitHub）。
 
 ## 🤝 Contributing
 
@@ -164,4 +202,4 @@ npm run dev
 
 ---
 
-最后更新：2026-07-12 · 里程碑：**CoverStyle Agent v1.1** 已完成 · 下一阶段：内容工厂深化 + Agent 推广
+最后更新：2026-12-24 · 里程碑：**CoverStyle Agent v1.1**、**桌面版在线更新** 已完成 · 下一阶段：内容工厂深化 + Agent 推广

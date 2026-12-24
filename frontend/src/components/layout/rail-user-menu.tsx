@@ -1,4 +1,4 @@
-import { KeyRound, Languages, Loader2, LogOut, Sparkles } from "lucide-react"
+import { CircleArrowUp, KeyRound, Languages, Loader2, LogOut, Sparkles } from "lucide-react"
 import { useState } from "react"
 import { Link } from "react-router"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { useGithubSettingsDialog } from "@/context/github-settings-dialog"
 import { useTranslationSettingsDialog } from "@/context/translation-settings-dialog"
+import { canCheckDesktopUpdate, requestDesktopUpdateCheck } from "@/lib/desktop-update"
 import {
   fetchGithubProfile,
   fetchGithubSettings,
@@ -151,6 +152,20 @@ export function RailUserMenu({ settingsActive = false }: RailUserMenuProps) {
             <Sparkles className="text-muted-foreground size-4 shrink-0" aria-hidden />
             AI 工作室
           </Link>
+
+          {canCheckDesktopUpdate() && (
+            <button
+              type="button"
+              className={menuItemClass}
+              onClick={() => {
+                setOpen(false)
+                requestDesktopUpdateCheck()
+              }}
+            >
+              <CircleArrowUp className="text-muted-foreground size-4 shrink-0" aria-hidden />
+              检查更新
+            </button>
+          )}
         </div>
 
         <div className="border-border flex flex-col gap-2 border-t px-3 py-2.5">

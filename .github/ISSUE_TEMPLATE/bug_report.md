@@ -25,11 +25,11 @@ labels: ["bug", "needs-triage"]
 
 ## 环境
 
-- **操作系统**：Windows 11 / macOS 14 / Ubuntu 22.04
-- **Python**：3.11 / 3.12 / 3.13
-- **Node.js**：20.x / 22.x
-- **安装方式**：`pip install -e .[dev]` / 从源码 / ...
-- **浏览器**（Web UI 截图）：Chrome 126 / Firefox 128 / ...
+- **操作系统**：Windows 11 / Windows 10 / ...
+- **运行方式**：桌面安装包 / 源码桌面开发（`dev-desktop.ps1`）/ 源码浏览器开发
+- **应用版本**：头像菜单底部显示的 `Project Pilot vX.Y.Z`
+- **桌面版日志**（如有）：`%LOCALAPPDATA%\ProjectPilot\logs\`（`desktop.log`、`sidecar.log`）
+- **源码运行时**：Python 3.11+ / Node.js 20+ / 浏览器版本
 - **相关 commit / branch**：`main@a1b2c3d` / 你的 fork 分支名
 
 ## 截图 / 日志

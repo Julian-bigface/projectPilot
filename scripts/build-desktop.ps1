@@ -1,4 +1,8 @@
-# Full desktop build: frontend + sidecar + Tauri installer (Windows).
+# Full desktop build: frontend + sidecar + signed Tauri installer + updater manifest (Windows).
+param(
+    # Private key for updater signatures (path or content). Falls back to $env:TAURI_SIGNING_PRIVATE_KEY.
+    [string]$SigningKey = (Join-Path $HOME ".tauri\project-pilot.key")
+)
 $ErrorActionPreference = "Stop"
 
 $Root = Split-Path -Parent $PSScriptRoot
@@ -85,6 +89,34 @@ if ($TauriConfText -notmatch '"version"\s*:\s*"([^"]+)"') {
 }
 $AppVersion = $Matches[1]
 
+function Initialize-UpdaterSigning {
+    param([string]$ConfText, [string]$KeyPath)
+
+    if ($ConfText -match '"pubkey"\s*:\s*"REPLACE_WITH') {
+        throw "Updater public key not configured. Run scripts/new-updater-key.ps1 first."
+    }
+    if (-not $env:TAURI_SIGNING_PRIVATE_KEY) {
+        if (-not (Test-Path $KeyPath)) {
+            throw "Updater private key not found: $KeyPath. Run scripts/new-updater-key.ps1 or set TAURI_SIGNING_PRIVATE_KEY."
+        }
+        $env:TAURI_SIGNING_PRIVATE_KEY = (Resolve-Path $KeyPath).Path
+    }
+    if (-not $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD) {
+        $secure = Read-Host "Updater key password (leave empty if none)" -AsSecureString
+        $plain = [System.Net.NetworkCredential]::new("", $secure).Password
+        if ($plain) {
+            $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = $plain
+        }
+    }
+    Write-Host "==> Updater signing key: ready"
+}
+
+Initialize-UpdaterSigning -ConfText $TauriConfText -KeyPath $SigningKey
+$UpdateEndpointConfigured = $TauriConfText -notmatch 'updates\.example\.com'
+if (-not $UpdateEndpointConfigured) {
+    Write-Warning "plugins.updater.endpoints still points to updates.example.com; installed apps will not find updates."
+}
+
 Invoke-RegenerateAppIcons -RootPath $Root
 
 & (Join-Path $Root "scripts\build-sidecar.ps1")
@@ -132,6 +164,13 @@ if ($LatestInstaller) {
     Write-Host "    If desktop/taskbar icons look stale: delete old desktop shortcut, reinstall, unpin/repin taskbar."
 } else {
     Write-Host "    Installers under: $(Join-Path $Root 'src-tauri\target\release\bundle\nsis')"
+}
+Write-Host ""
+
+if ($UpdateEndpointConfigured) {
+    & (Join-Path $Root "scripts\make-update-manifest.ps1")
+} else {
+    Write-Host "    Skipped updater manifest (configure plugins.updater.endpoints, then run scripts/make-update-manifest.ps1)."
 }
 Write-Host ""
 Write-Host "    Quick test: .\src-tauri\target\release\project-pilot.exe"

@@ -12,6 +12,8 @@ use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_shell::process::CommandChild;
 use tauri_plugin_shell::ShellExt;
 
+mod updater;
+
 const DESKTOP_PORT: u16 = 38472;
 const DEV_VITE_PORT: u16 = 5273;
 /// PyInstaller onefile sidecar can be slow on first launch.
@@ -19,7 +21,7 @@ const HEALTH_TIMEOUT_SECS: u64 = 120;
 
 struct SidecarHandle(Mutex<Option<CommandChild>>);
 
-fn app_data_root() -> PathBuf {
+pub(crate) fn app_data_root() -> PathBuf {
   std::env::var("LOCALAPPDATA")
     .map(|p| PathBuf::from(p).join("ProjectPilot"))
     .unwrap_or_else(|_| PathBuf::from(".project_pilot"))
@@ -40,7 +42,7 @@ fn sqlite_database_url(db_path: &PathBuf) -> String {
   format!("sqlite+aiosqlite:///{normalized}")
 }
 
-fn append_startup_log(logs_dir: &Path, message: &str) {
+pub(crate) fn append_startup_log(logs_dir: &Path, message: &str) {
   let _ = (|| -> std::io::Result<()> {
     std::fs::create_dir_all(logs_dir)?;
     let path = logs_dir.join("desktop.log");
@@ -215,7 +217,7 @@ fn spawn_sidecar(
   Ok(sidecar.1)
 }
 
-fn kill_sidecar(app: &tauri::AppHandle) {
+pub(crate) fn kill_sidecar(app: &tauri::AppHandle) {
   if let Some(state) = app.try_state::<SidecarHandle>() {
     if let Some(child) = state.0.lock().unwrap().take() {
       let _ = child.kill();
@@ -234,6 +236,7 @@ pub fn run() {
     }))
     .plugin(tauri_plugin_opener::init())
     .plugin(tauri_plugin_shell::init())
+    .plugin(tauri_plugin_updater::Builder::new().build())
     .plugin(
       tauri_plugin_log::Builder::default()
         .level(log::LevelFilter::Info)
@@ -284,6 +287,10 @@ pub fn run() {
             let app_handle = app_handle.clone();
             move |nav_url| {
               if is_in_app_web_origin(nav_url) {
+                if nav_url.path() == updater::CHECK_UPDATE_PATH {
+                  updater::spawn_check(app_handle.clone(), updater::CheckMode::Manual);
+                  return false;
+                }
                 return true;
               }
               if matches!(nav_url.scheme(), "http" | "https" | "mailto" | "tel") {
@@ -311,6 +318,7 @@ pub fn run() {
           &app_data_root().join("logs"),
           "main window created",
         );
+        updater::spawn_check(app.handle().clone(), updater::CheckMode::Startup);
         Ok(())
       })();
 
