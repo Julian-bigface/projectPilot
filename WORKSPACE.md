@@ -2,19 +2,18 @@
 
 本仓库为 **Project Pilot**：以 **Tauri 2 桌面应用** 分发。Tauri 只做轻量外壳，用 **WebView** 显示 **`frontend/` Web UI**（React + Vite + TypeScript，**Refine + shadcn/ui**）；业务由 **FastAPI + SQLite** 后端提供，桌面版中以 PyInstaller sidecar 内置并自动拉起。
 
-**说明**：**不做 Tkinter / Qt 等原生控件 GUI**；桌面壳不承载业务逻辑，前端不依赖 Tauri IPC，**主交互即 Web 界面**。
+桌面壳不承载业务逻辑，前端不依赖 Tauri IPC。
 
 ## 子系统
 
 | 目录 | 说明 |
 |------|------|
 | `src-tauri/` | **Tauri 2 桌面壳**（Rust）：`src/lib.rs` 拉起 sidecar、等待 `/health`、创建 WebView 窗口、外链交给系统浏览器；`src/updater.rs` 在线更新；`tauri.conf.json` 打包与更新配置。 |
-| `backend/` | FastAPI：`app/main.py` 入口；`app/api/` 路由；`app/models/`、`app/schemas/`；`app/core/` 配置与异步数据库会话；`desktop_entry.py` + `project-pilot-api.spec` 为 sidecar 打包入口。 |
+| `backend/` | FastAPI：`app/main.py` 入口；`app/domains/` 按业务领域组织（已有 `library`），其余路由暂在 `app/api/`；`app/core/` 配置与异步数据库会话；`desktop_entry.py` + `project-pilot-api.spec` 为 sidecar 打包入口。 |
 | `frontend/` | **Web 界面**（Vite + React + TS + Refine + shadcn/ui），桌面 WebView 与浏览器共用；开发默认 `http://localhost:5273`。 |
 | `scripts/` | `dev-desktop.ps1` 桌面开发一键启动；`build-desktop.ps1` 构建签名安装包与更新包；`bump-version.ps1` 同步版本号；`new-updater-key.ps1` 更新签名密钥；`make-update-manifest.ps1` 生成 `latest.json`；`export_openapi.py` 重新生成契约。 |
-| `docs/` | **本地私有**（gitignore）：产品设计、实现计划、运营、内部笔记和 `docs/changelogs/` 每日记录；不进 GitHub。 |
+| `docs/` | **本地私有**（gitignore）：产品设计、实现计划、内部笔记；不进 GitHub。 |
 | `assets/` | 公开素材：品牌图、[`assets/screenshots/`](assets/screenshots/) 等 README 用图。 |
-| [`CHANGELOG.md`](CHANGELOG.md) | 公开版本摘要，只记录面向用户的重要变化；对应版本段落也会作为在线更新说明。 |
 | `contracts/` | **OpenAPI 契约**：[`contracts/openapi.json`](contracts/openapi.json) 为与当前后端一致的可提交快照，见 [`contracts/README.md`](contracts/README.md)。 |
 
 ## 运行形态与端口
@@ -45,5 +44,4 @@
 
 - API 或模型变更：同步 **`frontend/`** 调用层与类型；**并运行** `python scripts/export_openapi.py` **更新** `contracts/openapi.json`。
 - 版本号：只用 `scripts/bump-version.ps1` 修改（5 处必须一致，否则桌面壳拒绝启动 sidecar）。
-- **每次迭代**：追加本地 `docs/changelogs/CHANGELOG_YYYY-MM-DD.md`；发版时将用户可感知变化提炼到根 [`CHANGELOG.md`](CHANGELOG.md)。
-- **GUI 口径**：**Web UI = 主界面**，以 **Tauri WebView 桌面壳** 分发；**非 Tkinter / 非原生控件 GUI**。
+- 变更记录以 git 提交为准；发版后打 `v*` tag，在线更新说明从上一个 tag 之后的提交生成。

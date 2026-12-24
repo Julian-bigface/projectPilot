@@ -93,7 +93,7 @@ release-artifacts/
 # 产品设计 / 运营 / 内部方案（仅本地；公开门面用 README + assets/）
 # 截图等需上 GitHub 的素材放在 assets/（如 assets/screenshots/），不要放进 docs/
 docs/
-# 旧的每日记录目录已迁入 docs/changelogs/；公开摘要仅用根 CHANGELOG.md
+# 旧的本地每日记录目录（已停用，变更以 git 提交为准）
 changelogs/
 
 # Personal dev notes / 开发日志 / 草稿（不上 GitHub）

@@ -3,7 +3,7 @@
 param(
     # Defaults to the directory of plugins.updater.endpoints[0] in tauri.conf.json.
     [string]$BaseUrl = "",
-    # Defaults to the "## [<version>]" section of CHANGELOG.md.
+    # Defaults to commit subjects since the previous v* git tag.
     [string]$Notes = ""
 )
 
@@ -25,13 +25,16 @@ if (-not $BaseUrl) {
 $BaseUrl = $BaseUrl.TrimEnd("/")
 
 if (-not $Notes) {
-    $Changelog = Get-Content (Join-Path $Root "CHANGELOG.md") -Raw -Encoding UTF8
-    $SectionPattern = "(?ms)^## \[" + [regex]::Escape($AppVersion) + "\][^\n]*\n(.*?)(?=^## \[|\z)"
-    if ($Changelog -match $SectionPattern) {
-        $Notes = $Matches[1].Trim() -replace "`r`n", "`n"
+    $PrevTag = @(git tag --list "v*" --sort=-v:refname) |
+        Where-Object { $_ -and $_ -ne "v$AppVersion" } |
+        Select-Object -First 1
+    if ($PrevTag) {
+        $Subjects = @(git log "$PrevTag..HEAD" --no-merges --pretty=format:"- %s")
     } else {
-        Write-Warning "CHANGELOG.md has no section for [$AppVersion]; release notes will be empty."
+        Write-Warning "No previous v* tag; using the last 20 commits as release notes (pass -Notes to override)."
+        $Subjects = @(git log -n 20 --no-merges --pretty=format:"- %s")
     }
+    $Notes = ($Subjects -join "`n").Trim()
 }
 
 $BundleDir = Join-Path $Root "src-tauri\target\release\bundle\nsis"

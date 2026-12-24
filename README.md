@@ -174,9 +174,12 @@ cd frontend; npm run dev
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/bump-version.ps1 -Version 0.3.0   # 同步 5 处版本号 + 刷新 OpenAPI
-# 在 CHANGELOG.md 写好 ## [0.3.0] 段落（会作为更新说明展示给用户）
+git commit -am "发布 0.3.0"
 powershell -ExecutionPolicy Bypass -File scripts/build-desktop.ps1                  # 构建 + 签名 + 生成更新包
+git tag v0.3.0
 ```
+
+更新说明默认取上一个 `v*` tag 之后的提交标题；想手写可运行 `scripts/make-update-manifest.ps1 -Notes "..."`。
 
 把 `release-artifacts/update/` 下的 3 个文件（安装包、`.sig`、`latest.json`）上传到 endpoint 所在目录即可，客户端下次启动或手动检查时就会提示更新。
 

@@ -43,4 +43,4 @@ if ($LASTEXITCODE -ne 0) {
     throw "export_openapi.py failed (install backend deps: cd backend; python -m pip install -e "".[dev]"")"
 }
 
-Write-Host "==> Done. Add release notes to CHANGELOG.md, then run scripts/build-desktop.ps1."
+Write-Host "==> Done. Commit, then run scripts/build-desktop.ps1; tag the release as v$Version afterwards."

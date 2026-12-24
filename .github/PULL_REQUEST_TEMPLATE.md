@@ -7,7 +7,6 @@
 - `backend/...`
 - `frontend/...`
 - `contracts/openapi.json`（如果改 API）
-- `CHANGELOG.md`（有用户可感知变化时）
 
 ## 关联
 
@@ -27,7 +26,6 @@
 ## 检查清单
 
 - [ ] 我读过 [AGENTS.md](../AGENTS.md)
-- [ ] 有用户可感知变化时，我已更新 [CHANGELOG.md](../CHANGELOG.md)
 - [ ] 我的 commit message 描述清楚本次改动
 - [ ] 我**没有**把数据库 migration 单独 commit（除非有特殊理由）
 - [ ] 我**没有**把 secrets 或 PAT 提交到代码
