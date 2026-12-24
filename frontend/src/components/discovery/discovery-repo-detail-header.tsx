@@ -1,15 +1,14 @@
 import { BookOpen, GitFork, Star } from "lucide-react"
 
 import { ExternalLink } from "@/components/common/external-link"
+import { ProjectWikiLink } from "@/components/common/project-wiki-link"
 import { DiscoveryLibraryStarButton } from "@/components/discovery/discovery-library-star-button"
 import { DiscoveryRepoDescription } from "@/components/discovery/discovery-repo-description"
 import { ProjectGithubMark } from "@/components/project/project-github-mark"
 import { ProjectRepoAvatar } from "@/components/project/project-repo-avatar"
-import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { parseGithubOwner } from "@/lib/project-display"
 import { pickDiscoveryRepoDescription } from "@/lib/discovery-display"
-import { zreadProjectUrl } from "@/lib/project-wiki-links"
 import { cn } from "@/lib/utils"
 import type { DiscoveryRepo } from "@/types/discovery"
 
@@ -31,7 +30,6 @@ export function DiscoveryRepoDetailHeader({
   uncollecting = false,
 }: DiscoveryRepoDetailHeaderProps) {
   const owner = parseGithubOwner(repo.full_name)
-  const zreadUrl = zreadProjectUrl(repo.full_name)
 
   return (
     <section className="w-full pb-3">
@@ -47,15 +45,9 @@ export function DiscoveryRepoDetailHeader({
             <h1 className="min-w-0 text-2xl font-semibold tracking-tight break-words sm:text-3xl">
               {repo.name}
             </h1>
-            <Button variant="outline" size="icon" className="size-8 shrink-0 shadow-none" asChild>
-              <ExternalLink
-                href={zreadUrl}
-                title="在 Zread 中查看 AI Wiki"
-                aria-label="在 Zread 中查看 AI Wiki"
-              >
-                <BookOpen className="size-4" aria-hidden />
-              </ExternalLink>
-            </Button>
+            <ProjectWikiLink fullName={repo.full_name}>
+              <BookOpen className="size-4" aria-hidden />
+            </ProjectWikiLink>
             <DiscoveryLibraryStarButton
               importedProjectId={importedProjectId}
               onCollect={onCollect}

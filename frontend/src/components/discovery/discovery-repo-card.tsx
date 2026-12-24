@@ -3,6 +3,7 @@ import { type KeyboardEvent, type MouseEvent } from "react"
 import { useNavigate } from "react-router"
 
 import { ExternalLink } from "@/components/common/external-link"
+import { ProjectWikiLink } from "@/components/common/project-wiki-link"
 import { DiscoveryLibraryStarButton } from "@/components/discovery/discovery-library-star-button"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -14,7 +15,6 @@ import {
   formatDiscoveryDeltaValue,
   formatDiscoveryRankDelta,
 } from "@/lib/discovery-delta"
-import { zreadProjectUrl } from "@/lib/project-wiki-links"
 import { cn } from "@/lib/utils"
 import { ProjectRepoAvatar } from "@/components/project/project-repo-avatar"
 import type { DiscoveryRepo } from "@/types/discovery"
@@ -67,7 +67,6 @@ export function DiscoveryRepoCard({
   const delta = showDelta ? repo.delta : null
   const owner = parseGithubOwner(repo.full_name) ?? repo.full_name.split("/")[0] ?? "unknown"
   const repoSlug = repo.full_name.split("/")[1] ?? repo.name
-  const zreadUrl = zreadProjectUrl(repo.full_name)
   const sourceDescription = pickDiscoveryRepoDescription(repo.description)
   const displayDescription = descriptionOverride ?? sourceDescription
 
@@ -209,19 +208,16 @@ export function DiscoveryRepoCard({
             <span className="sr-only">在 GitHub 打开</span>
           </ExternalLink>
         </Button>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="size-8"
-          asChild
-          title="在 Zread 查看"
+        <ProjectWikiLink
+          fullName={repo.full_name}
+          labelStyle="card"
+          buttonVariant="ghost"
+          buttonClassName="size-8"
           onClick={stopNav}
         >
-          <ExternalLink href={zreadUrl}>
-            <BookOpen className="size-4" aria-hidden />
-            <span className="sr-only">在 Zread 查看</span>
-          </ExternalLink>
-        </Button>
+          <BookOpen className="size-4" aria-hidden />
+          <span className="sr-only">在 AI Wiki 查看</span>
+        </ProjectWikiLink>
         <DiscoveryLibraryStarButton
             importedProjectId={importedProjectId}
             onCollect={onCollect ? () => onCollect(repo) : undefined}
