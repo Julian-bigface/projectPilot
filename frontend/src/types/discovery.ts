@@ -20,6 +20,8 @@ export type DiscoveryRepo = {
   github_url: string
   html_url: string
   description: string | null
+  /** 本地缓存中的简介译文（当前目标语言）；未翻译过为 null */
+  description_translated?: string | null
   stars: number
   forks: number
   language: string | null

@@ -78,6 +78,7 @@ export function DiscoveryRepoDetailHeader({
 
       <DiscoveryRepoDescription
         description={pickDiscoveryRepoDescription(repo.description)}
+        cachedTranslation={repo.description_translated}
         enriching={enriching}
       />
 

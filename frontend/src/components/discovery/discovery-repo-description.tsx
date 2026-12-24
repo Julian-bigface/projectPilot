@@ -1,15 +1,19 @@
-import { useMutation } from "@tanstack/react-query"
+import { useMutation, useQuery } from "@tanstack/react-query"
 import { Sparkles } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
+import { readDiscoveryDescriptionTranslatePref } from "@/lib/discovery-translate-pref"
+import { fetchTranslationSettings } from "@/lib/settings-translation"
 import { translatePlainText } from "@/lib/translate-plain-text"
 import { cn } from "@/lib/utils"
 
 export type DiscoveryRepoDescriptionProps = {
   description: string | null | undefined
+  /** 列表接口回填的本地缓存译文 */
+  cachedTranslation?: string | null
   enriching?: boolean
 }
 
@@ -17,6 +21,7 @@ const EXPAND_CHAR_THRESHOLD = 120
 
 export function DiscoveryRepoDescription({
   description,
+  cachedTranslation = null,
   enriching = false,
 }: DiscoveryRepoDescriptionProps) {
   const textRef = useRef<HTMLParagraphElement>(null)
@@ -25,6 +30,14 @@ export function DiscoveryRepoDescription({
   const [showTranslated, setShowTranslated] = useState(false)
   const [translatedText, setTranslatedText] = useState<string | null>(null)
 
+  const settingsQuery = useQuery({
+    queryKey: ["settings", "translation"],
+    queryFn: fetchTranslationSettings,
+    staleTime: 60_000,
+  })
+  const prefersTranslated =
+    readDiscoveryDescriptionTranslatePref() ?? settingsQuery.data?.auto_translate_descriptions ?? false
+
   const source = description?.trim() ?? ""
   const canExpandByLength = source.length > EXPAND_CHAR_THRESHOLD
   const displaySource = showTranslated && translatedText ? translatedText : source
@@ -32,9 +45,10 @@ export function DiscoveryRepoDescription({
 
   useEffect(() => {
     setExpanded(false)
-    setShowTranslated(false)
-    setTranslatedText(null)
-  }, [source])
+    const cached = cachedTranslation?.trim() || null
+    setTranslatedText(cached)
+    setShowTranslated(Boolean(cached) && prefersTranslated)
+  }, [source, cachedTranslation, prefersTranslated])
 
   useEffect(() => {
     const el = textRef.current
@@ -97,7 +111,8 @@ export function DiscoveryRepoDescription({
             size="icon"
             className="text-muted-foreground hover:text-foreground size-7 shrink-0"
             aria-label={showTranslated ? "显示原文" : "翻译简介"}
-            title={showTranslated ? "显示原文" : "翻译简介（不保存）"}
+            aria-pressed={showTranslated}
+            title={showTranslated ? "显示原文" : "翻译简介"}
             disabled={!canTranslate || translating}
             onClick={handleTranslateClick}
           >

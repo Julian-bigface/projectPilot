@@ -3,7 +3,9 @@ import { Loader2 } from "lucide-react"
 import { useEffect, useState } from "react"
 
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Label } from "@/components/ui/label"
+import { writeDiscoveryDescriptionTranslatePref } from "@/lib/discovery-translate-pref"
 import {
   fetchTranslationSettings,
   postTranslationTest,
@@ -39,6 +41,23 @@ export function TranslationSettingsForm() {
     },
   })
 
+  const autoTranslateMutation = useMutation({
+    mutationFn: (enabled: boolean) => putTranslationSettings({ auto_translate_descriptions: enabled }),
+    onSuccess: async (data) => {
+      writeDiscoveryDescriptionTranslatePref(null)
+      setBanner({
+        type: "ok",
+        text: data.auto_translate_descriptions
+          ? "已开启：发现频道将自动翻译简介。"
+          : "已关闭发现频道自动翻译。",
+      })
+      await queryClient.invalidateQueries({ queryKey: ["settings", "translation"] })
+    },
+    onError: (err: Error) => {
+      setBanner({ type: "err", text: err.message })
+    },
+  })
+
   const testMutation = useMutation({
     mutationFn: postTranslationTest,
     onSuccess: (data) => {
@@ -65,7 +84,7 @@ export function TranslationSettingsForm() {
   return (
     <div className="space-y-4">
       <p className="text-muted-foreground text-sm leading-relaxed">
-        使用免费 Google 机器翻译通道（非官方 API，无需 Key）。可在项目简介与 README 上点击「翻译」生成译文。
+        使用免费 Google 机器翻译通道（非官方 API，无需 Key）。译文会缓存到本地数据库，再次打开无需重新翻译。
       </p>
 
       {banner ? (
@@ -100,6 +119,22 @@ export function TranslationSettingsForm() {
         <p className="text-muted-foreground text-xs">
           Provider：{settingsQuery.data?.provider ?? "google"}（首版固定）
         </p>
+      </div>
+
+      <div className="flex items-start gap-3">
+        <Checkbox
+          id="translation-auto-descriptions"
+          checked={settingsQuery.data?.auto_translate_descriptions ?? true}
+          disabled={settingsQuery.isLoading || autoTranslateMutation.isPending}
+          onCheckedChange={(checked) => autoTranslateMutation.mutate(checked === true)}
+          className="mt-0.5"
+        />
+        <div className="grid gap-1">
+          <Label htmlFor="translation-auto-descriptions">自动翻译发现频道简介</Label>
+          <p className="text-muted-foreground text-xs">
+            打开列表时自动翻译并默认显示译文；可随时在频道头部切换回原文。
+          </p>
+        </div>
       </div>
 
       <div className="flex flex-wrap gap-2">

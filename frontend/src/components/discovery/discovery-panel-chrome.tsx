@@ -74,8 +74,8 @@ export function DiscoveryPanelChrome() {
             {translateBusy
               ? "正在翻译列表简介，完成后逐条显示译文"
               : translateActive
-                ? "点击恢复显示原文（译文仍保留在会话中）"
-                : `将当前列表中的仓库简介翻译为${targetLabel}（不保存）`}
+                ? "点击显示原文（译文已缓存到本地）"
+                : `显示${targetLabel}译文（已翻译过的简介直接读取本地缓存）`}
           </TooltipContent>
         </Tooltip>
       </div>

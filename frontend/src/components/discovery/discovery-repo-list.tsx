@@ -36,7 +36,11 @@ import {
   TRANSLATION_TARGET_LANG_LABELS,
 } from "@/lib/settings-translation"
 import {
-  buildDescriptionTranslateJobs,
+  readDiscoveryDescriptionTranslatePref,
+  writeDiscoveryDescriptionTranslatePref,
+} from "@/lib/discovery-translate-pref"
+import {
+  collectMissingDescriptionSources,
   translateDescriptionsBatch,
 } from "@/lib/translate-plain-text-batch"
 import { cn } from "@/lib/utils"
@@ -90,6 +94,7 @@ function mergeEnrichedRepo(base: DiscoveryRepo, enriched: DiscoveryRepo): Discov
     owner_avatar_url: enriched.owner_avatar_url ?? base.owner_avatar_url,
     pushed_at: enriched.pushed_at ?? base.pushed_at,
     description: pickDiscoveryRepoDescription(base.description, enriched.description),
+    description_translated: enriched.description_translated ?? base.description_translated,
   }
 }
 
@@ -127,12 +132,14 @@ export function DiscoveryRepoList({
   const [enrichedByName, setEnrichedByName] = useState<Map<string, DiscoveryRepo>>(() => new Map())
   const [enrichBusy, setEnrichBusy] = useState(false)
 
-  const [translatedByName, setTranslatedByName] = useState<Map<string, string>>(() => new Map())
-  const [translatingFullNames, setTranslatingFullNames] = useState<Set<string>>(() => new Set())
-  const [showTranslated, setShowTranslated] = useState(false)
+  /** 本会话内新翻译出的简介：原文 -> 译文（接口回填的 description_translated 之外的部分） */
+  const [translatedBySource, setTranslatedBySource] = useState<Map<string, string>>(() => new Map())
+  const [translatingSources, setTranslatingSources] = useState<Set<string>>(() => new Set())
+  const [failedSources, setFailedSources] = useState<Set<string>>(() => new Set())
+  const [translatePref, setTranslatePref] = useState<boolean | null>(() =>
+    readDiscoveryDescriptionTranslatePref()
+  )
   const [translateBusy, setTranslateBusy] = useState(false)
-  const translateGenerationRef = useRef(0)
-  const lastIncrementalTranslateKeyRef = useRef<string | null>(null)
 
   const {
     setHeader,
@@ -353,8 +360,6 @@ export function DiscoveryRepoList({
     return items.map((repo) => enrichedByName.get(repo.full_name) ?? repo)
   }, [channelId, enrichedByName, items])
 
-  const displayItemsKey = useMemo(() => enrichKeyFromItems(displayItems), [displayItems])
-
   const translationSettingsQuery = useQuery({
     queryKey: ["settings", "translation"],
     queryFn: fetchTranslationSettings,
@@ -370,211 +375,89 @@ export function DiscoveryRepoList({
     return displayItems.some((repo) => Boolean(pickDiscoveryRepoDescription(repo.description)?.trim()))
   }, [displayItems])
 
-  useEffect(() => {
-    translateGenerationRef.current += 1
-    setTranslatedByName(new Map())
-    setTranslatingFullNames(new Set())
-    setShowTranslated(false)
-    setTranslateBusy(false)
-    lastIncrementalTranslateKeyRef.current = null
-  }, [paramsKey])
+  /** 设置未加载完成前不自动翻译，避免用户已关闭自动翻译时误发请求 */
+  const autoTranslateDescriptions = translationSettingsQuery.data?.auto_translate_descriptions
+  const showTranslated = translatePref ?? autoTranslateDescriptions ?? false
 
-  const markFullNamesTranslating = useCallback((fullNamesBySource: Map<string, string[]>) => {
-    setTranslatingFullNames((prev) => {
-      const next = new Set(prev)
-      for (const names of fullNamesBySource.values()) {
-        for (const fullName of names) {
-          next.add(fullName)
-        }
+  const translationForSource = useCallback(
+    (source: string | null, cached: string | null | undefined): string | undefined => {
+      if (!source) {
+        return undefined
       }
-      return next
-    })
+      return translatedBySource.get(source) ?? cached ?? undefined
+    },
+    [translatedBySource]
+  )
+
+  const missingSources = useMemo(() => {
+    const cachedSources = new Set<string>()
+    for (const repo of displayItems) {
+      const source = pickDiscoveryRepoDescription(repo.description)
+      if (source && repo.description_translated) {
+        cachedSources.add(source)
+      }
+    }
+    return collectMissingDescriptionSources(
+      displayItems.map((repo) => pickDiscoveryRepoDescription(repo.description)),
+      (source) => translatedBySource.has(source) || cachedSources.has(source),
+      new Set([...translatingSources, ...failedSources])
+    )
+  }, [displayItems, failedSources, translatedBySource, translatingSources])
+
+  const runDescriptionTranslate = useCallback(async (sources: string[]) => {
+    setTranslateBusy(true)
+    setTranslatingSources((prev) => new Set([...prev, ...sources]))
+    let failedCount = 0
+    try {
+      await translateDescriptionsBatch(sources, {
+        onSourceComplete: (source, translated) => {
+          setTranslatedBySource((prev) => new Map(prev).set(source, translated))
+        },
+        onSourceFailed: (source) => {
+          failedCount += 1
+          setFailedSources((prev) => new Set(prev).add(source))
+        },
+      })
+    } finally {
+      setTranslatingSources((prev) => {
+        const next = new Set(prev)
+        for (const source of sources) {
+          next.delete(source)
+        }
+        return next
+      })
+      setTranslateBusy(false)
+    }
+    if (failedCount > 0) {
+      toast.error(`${failedCount} 条简介翻译失败，已保留原文`)
+    }
   }, [])
 
-  const applySourceTranslation = useCallback(
-    (fullNamesBySource: Map<string, string[]>, source: string, translated: string) => {
-      const fullNames = fullNamesBySource.get(source) ?? []
-      if (fullNames.length === 0) {
-        return
-      }
-      setTranslatedByName((prev) => {
-        const next = new Map(prev)
-        for (const fullName of fullNames) {
-          next.set(fullName, translated)
-        }
-        return next
-      })
-      setTranslatingFullNames((prev) => {
-        const next = new Set(prev)
-        for (const fullName of fullNames) {
-          next.delete(fullName)
-        }
-        return next
-      })
-    },
-    []
-  )
-
-  const clearSourceTranslating = useCallback(
-    (fullNamesBySource: Map<string, string[]>, source: string) => {
-      const fullNames = fullNamesBySource.get(source) ?? []
-      if (fullNames.length === 0) {
-        return
-      }
-      setTranslatingFullNames((prev) => {
-        const next = new Set(prev)
-        for (const fullName of fullNames) {
-          next.delete(fullName)
-        }
-        return next
-      })
-    },
-    []
-  )
-
-  const runDescriptionTranslate = useCallback(
-    async (options?: { onlyMissing?: boolean }) => {
-      const alreadyTranslated = options?.onlyMissing
-        ? new Set(translatedByName.keys())
-        : new Set<string>()
-
-      const { fullNamesBySource, uniqueSources } = buildDescriptionTranslateJobs(
-        displayItems.map((repo) => ({
-          fullName: repo.full_name,
-          source: pickDiscoveryRepoDescription(repo.description),
-        })),
-        alreadyTranslated
-      )
-
-      if (uniqueSources.length === 0) {
-        if (!options?.onlyMissing) {
-          setShowTranslated(true)
-        }
-        return
-      }
-
-      let generation = translateGenerationRef.current
-      if (!options?.onlyMissing) {
-        generation = translateGenerationRef.current + 1
-        translateGenerationRef.current = generation
-      }
-
-      setShowTranslated(true)
-      markFullNamesTranslating(fullNamesBySource)
-      setTranslateBusy(true)
-
-      let failedCount = 0
-
-      try {
-        await translateDescriptionsBatch(uniqueSources, {
-          batchSize: ENRICH_BATCH_SIZE,
-          onSourceComplete: (source, translated) => {
-            if (translateGenerationRef.current !== generation) {
-              return
-            }
-            applySourceTranslation(fullNamesBySource, source, translated)
-          },
-          onSourceFailed: (source) => {
-            if (translateGenerationRef.current !== generation) {
-              return
-            }
-            failedCount += 1
-            clearSourceTranslating(fullNamesBySource, source)
-          },
-        })
-
-        if (translateGenerationRef.current !== generation) {
-          return
-        }
-
-        if (failedCount > 0) {
-          toast.error(`${failedCount} 条简介翻译失败，已保留原文`)
-        }
-      } catch (err) {
-        if (translateGenerationRef.current !== generation) {
-          return
-        }
-        setTranslatingFullNames(new Set())
-        toast.error((err as Error).message || "翻译失败")
-      } finally {
-        if (translateGenerationRef.current === generation) {
-          setTranslateBusy(false)
-        }
-      }
-    },
-    [
-      applySourceTranslation,
-      clearSourceTranslating,
-      displayItems,
-      markFullNamesTranslating,
-      translatedByName,
-    ]
-  )
-
-  const handleToggleTranslate = useCallback(() => {
-    if (showTranslated) {
-      if (translateBusy) {
-        translateGenerationRef.current += 1
-        setTranslatingFullNames(new Set())
-        setTranslateBusy(false)
-      }
-      setShowTranslated(false)
-      return
-    }
-    const allCached = displayItems.every((repo) => {
-      const source = pickDiscoveryRepoDescription(repo.description)
-      if (!source?.trim()) {
-        return true
-      }
-      return translatedByName.has(repo.full_name)
-    })
-    if (allCached && translatedByName.size > 0) {
-      setShowTranslated(true)
-      return
-    }
-    void runDescriptionTranslate()
-  }, [
-    displayItems,
-    runDescriptionTranslate,
-    showTranslated,
-    translateBusy,
-    translatedByName,
-  ])
-
   useEffect(() => {
-    if (inactive || showListSkeleton || !showTranslated) {
+    if (
+      inactive ||
+      showListSkeleton ||
+      !showTranslated ||
+      translateBusy ||
+      missingSources.length === 0
+    ) {
       return
     }
-    if (lastIncrementalTranslateKeyRef.current === displayItemsKey) {
-      return
-    }
-
-    const hasMissing = displayItems.some((repo) => {
-      const source = pickDiscoveryRepoDescription(repo.description)
-      return (
-        Boolean(source?.trim()) &&
-        !translatedByName.has(repo.full_name) &&
-        !translatingFullNames.has(repo.full_name)
-      )
-    })
-
-    if (!hasMissing) {
-      lastIncrementalTranslateKeyRef.current = displayItemsKey
-      return
-    }
-
-    lastIncrementalTranslateKeyRef.current = displayItemsKey
-    void runDescriptionTranslate({ onlyMissing: true })
+    void runDescriptionTranslate(missingSources)
   }, [
-    displayItems,
-    displayItemsKey,
     inactive,
+    missingSources,
     runDescriptionTranslate,
     showListSkeleton,
     showTranslated,
-    translatedByName,
-    translatingFullNames,
+    translateBusy,
   ])
+
+  const handleToggleTranslate = useCallback(() => {
+    const next = !showTranslated
+    setTranslatePref(next)
+    writeDiscoveryDescriptionTranslatePref(next)
+  }, [showTranslated])
 
   const enrichingTrending = channelId === "trending" && enrichBusy && !showListSkeleton
 
@@ -820,14 +703,9 @@ export function DiscoveryRepoList({
   const handleRefresh = useCallback(async () => {
     freshRefreshRef.current = true
     enrichGenerationRef.current += 1
-    translateGenerationRef.current += 1
     setEnrichedByName(new Map())
     setEnrichBusy(false)
-    setTranslatedByName(new Map())
-    setTranslatingFullNames(new Set())
-    setShowTranslated(false)
-    setTranslateBusy(false)
-    lastIncrementalTranslateKeyRef.current = null
+    setFailedSources(new Set())
     scrollRestoredRef.current = true
     clearDiscoveryListScroll(scrollKey)
     lastScrollTopRef.current = 0
@@ -947,15 +825,14 @@ export function DiscoveryRepoList({
           {displayItems.map((repo) => {
             const cardEnriching = enrichingTrending && repoNeedsEnrich(repo)
             const sourceDescription = pickDiscoveryRepoDescription(repo.description)
-            const hasSource = Boolean(sourceDescription?.trim())
             const translatedDescription = showTranslated
-              ? translatedByName.get(repo.full_name)
+              ? translationForSource(sourceDescription, repo.description_translated)
               : undefined
             const descriptionTranslating =
               showTranslated &&
-              hasSource &&
-              !translatedByName.has(repo.full_name) &&
-              translatingFullNames.has(repo.full_name)
+              sourceDescription != null &&
+              translatedDescription === undefined &&
+              translatingSources.has(sourceDescription)
             return (
               <li key={`${repo.full_name}-${repo.rank}`}>
                 <DiscoveryRepoCard
@@ -971,9 +848,7 @@ export function DiscoveryRepoList({
                   }
                   enriching={cardEnriching}
                   showDelta={showTrendingDelta}
-                  descriptionOverride={
-                    showTranslated && translatedDescription ? translatedDescription : undefined
-                  }
+                  descriptionOverride={translatedDescription}
                   descriptionTranslating={descriptionTranslating}
                 />
               </li>

@@ -1,6 +1,14 @@
 import { useQuery } from "@tanstack/react-query"
 import { ExternalLink as ExternalLinkIcon, Loader2 } from "lucide-react"
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react"
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+} from "react"
 import { toast } from "sonner"
 
 import { ExternalLink } from "@/components/common/external-link"
@@ -20,7 +28,11 @@ import {
 } from "@/components/ui/context-menu"
 import { fetchDiscoveryRepoReadme } from "@/lib/discovery-repo-readme"
 import {
-  fetchEphemeralReadmeBlocks,
+  readDiscoveryReadmePrefersTranslated,
+  writeDiscoveryReadmePrefersTranslated,
+} from "@/lib/discovery-translate-pref"
+import {
+  fetchCachedReadmeBlocks,
   joinReadmeBlocks,
   README_BLOCK_TRANSLATE_DELAY_MS,
   readmeBlockNeedsTranslation,
@@ -119,17 +131,23 @@ export function DiscoveryRepoReadmeTab({
     const runId = ++translateRunRef.current
     setTranslating(true)
     setView("translated")
+    writeDiscoveryReadmePrefersTranslated(true)
     setProgressiveChunks(null)
     setTranslatedMarkdown(null)
 
     try {
-      const sourceBlocks = await fetchEphemeralReadmeBlocks(content)
+      const { blocks: sourceBlocks, translated: cachedBlocks } =
+        await fetchCachedReadmeBlocks(content)
       if (runId !== translateRunRef.current) return
       if (sourceBlocks.length === 0) {
         throw new Error("README 为空，无法翻译。")
       }
 
-      const initial: ReadmeBlockChunk[] = sourceBlocks.map((source) => {
+      const initial: ReadmeBlockChunk[] = sourceBlocks.map((source, index) => {
+        const cached = cachedBlocks[index]
+        if (cached != null) {
+          return { source, status: "done", translated: cached }
+        }
         const needsTranslation = readmeBlockNeedsTranslation(source)
         return {
           source,
@@ -137,6 +155,11 @@ export function DiscoveryRepoReadmeTab({
           translated: needsTranslation ? undefined : source,
         }
       })
+
+      if (initial.every((chunk) => chunk.status === "done")) {
+        setTranslatedMarkdown(joinReadmeBlocks(initial.map((chunk) => chunk.translated!)))
+        return
+      }
       setProgressiveChunks(initial)
 
       const resultBlocks: string[] = []
@@ -145,8 +168,9 @@ export function DiscoveryRepoReadmeTab({
       for (let i = 0; i < sourceBlocks.length; i += 1) {
         if (runId !== translateRunRef.current) return
         const source = sourceBlocks[i]!
-        if (!readmeBlockNeedsTranslation(source)) {
-          resultBlocks.push(source)
+        const initialChunk = initial[i]!
+        if (initialChunk.status === "done") {
+          resultBlocks.push(initialChunk.translated ?? source)
           continue
         }
 
@@ -198,17 +222,44 @@ export function DiscoveryRepoReadmeTab({
     }
   }, [isDefaultReadme, sourceContent])
 
+  const autoTranslateStartedRef = useRef(false)
+
+  useEffect(() => {
+    if (
+      autoTranslateStartedRef.current ||
+      !enabled ||
+      !isDefaultReadme ||
+      !query.isSuccess ||
+      !sourceContent ||
+      !readDiscoveryReadmePrefersTranslated()
+    ) {
+      return
+    }
+    autoTranslateStartedRef.current = true
+    void startProgressiveTranslate()
+  }, [enabled, isDefaultReadme, query.isSuccess, sourceContent, startProgressiveTranslate])
+
   const handleViewChange = useCallback(
     (next: string) => {
       if (next === "translated" && !isDefaultReadme) {
         toast.message("机器翻译仅适用于仓库默认 README")
         return
       }
-      if (next === "source" || next === "translated") {
-        setView(next)
+      if (next === "source") {
+        setView("source")
+        writeDiscoveryReadmePrefersTranslated(false)
+        return
+      }
+      if (next === "translated") {
+        if (!hasTranslated && !translating) {
+          void startProgressiveTranslate()
+          return
+        }
+        setView("translated")
+        writeDiscoveryReadmePrefersTranslated(true)
       }
     },
-    [isDefaultReadme]
+    [hasTranslated, isDefaultReadme, startProgressiveTranslate, translating]
   )
 
   const tocMarkdown = useMemo(() => {
@@ -361,7 +412,7 @@ export function DiscoveryRepoReadmeTab({
     if (!hasTranslated) {
       return (
         <div className="text-muted-foreground flex items-center gap-2 py-12 text-sm">
-          右键选择「翻译 README」开始（译文不保存）。
+          右键选择「翻译 README」开始（译文会缓存到本地，下次打开直接显示）。
         </div>
       )
     }

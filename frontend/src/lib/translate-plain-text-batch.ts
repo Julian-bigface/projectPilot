@@ -1,117 +1,83 @@
-import { translatePlainText } from "@/lib/translate-plain-text"
+import { parseApiErrorMessage } from "@/lib/api-error"
 
-export type DescriptionTranslateJob = {
-  fullName: string
-  source: string
-}
+/**
+ * 每批条数（后端上限 50）。后端对未命中缓存的条目以 3 并发翻译，
+ * 批次取小一些可以让译文逐批出现，而不是整页等全部翻完。
+ */
+export const TRANSLATE_TEXTS_BATCH_SIZE = 6
 
-export type BuildDescriptionTranslateJobsResult = {
-  /** 待翻译任务（按 fullName，同一 source 可重复出现） */
-  jobs: DescriptionTranslateJob[]
-  /** source 文本 -> 需写入译文的 fullName 列表 */
-  fullNamesBySource: Map<string, string[]>
-  /** 去重后的唯一 source 列表 */
-  uniqueSources: string[]
-}
-
-export function buildDescriptionTranslateJobs(
-  items: Array<{ fullName: string; source: string | null | undefined }>,
-  alreadyTranslated: ReadonlySet<string> = new Set()
-): BuildDescriptionTranslateJobsResult {
-  const jobs: DescriptionTranslateJob[] = []
-  const fullNamesBySource = new Map<string, string[]>()
-
-  for (const { fullName, source } of items) {
-    const trimmed = source?.trim() ?? ""
-    if (!trimmed || alreadyTranslated.has(fullName)) {
+/**
+ * 去重收集仍需翻译的简介原文：跳过空文本、已有译文、正在翻译或本轮已失败的原文。
+ */
+export function collectMissingDescriptionSources(
+  sources: Array<string | null | undefined>,
+  hasTranslation: (source: string) => boolean,
+  skip: ReadonlySet<string> = new Set()
+): string[] {
+  const seen = new Set<string>()
+  const missing: string[] = []
+  for (const raw of sources) {
+    const source = raw?.trim() ?? ""
+    if (!source || seen.has(source) || skip.has(source) || hasTranslation(source)) {
       continue
     }
-    jobs.push({ fullName, source: trimmed })
-    const names = fullNamesBySource.get(trimmed) ?? []
-    names.push(fullName)
-    fullNamesBySource.set(trimmed, names)
+    seen.add(source)
+    missing.push(source)
   }
-
-  const uniqueSources = [...fullNamesBySource.keys()]
-  return { jobs, fullNamesBySource, uniqueSources }
+  return missing
 }
 
-function chunk<T>(items: T[], size: number): T[][] {
-  const batches: T[][] = []
-  for (let i = 0; i < items.length; i += size) {
-    batches.push(items.slice(i, i + size))
+type TranslateTextsResponse = {
+  items: Array<{ source: string; translated: string | null }>
+}
+
+export async function translateTexts(contents: string[]): Promise<Array<string | null>> {
+  const res = await fetch("/api/translation/translate-texts", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ contents }),
+  })
+  if (!res.ok) {
+    throw new Error(await parseApiErrorMessage(res))
   }
-  return batches
+  const data = (await res.json()) as TranslateTextsResponse
+  return data.items.map((item) => item.translated)
 }
 
 export type TranslateDescriptionsBatchOptions = {
   batchSize?: number
-  onProgress?: (done: number, total: number) => void
   onSourceComplete?: (source: string, translated: string) => void
   onSourceFailed?: (source: string) => void
   signal?: AbortSignal
 }
 
-export type TranslateDescriptionsBatchResult = {
-  /** source -> translated */
-  bySource: Map<string, string>
-  failedSources: string[]
-}
-
+/** 按批调用 /translate-texts（后端先查本地缓存），逐批回调结果。 */
 export async function translateDescriptionsBatch(
   uniqueSources: string[],
   options: TranslateDescriptionsBatchOptions = {}
-): Promise<TranslateDescriptionsBatchResult> {
-  const batchSize = options.batchSize ?? 5
-  const bySource = new Map<string, string>()
-  const failedSources: string[] = []
-  const total = uniqueSources.length
-  let done = 0
-
-  options.onProgress?.(done, total)
-
-  for (const batch of chunk(uniqueSources, batchSize)) {
+): Promise<void> {
+  const batchSize = options.batchSize ?? TRANSLATE_TEXTS_BATCH_SIZE
+  for (let i = 0; i < uniqueSources.length; i += batchSize) {
     if (options.signal?.aborted) {
-      break
+      return
     }
-
-    await Promise.all(
-      batch.map(async (source) => {
-        if (options.signal?.aborted) {
-          return
-        }
-        try {
-          const translated = await translatePlainText(source)
-          bySource.set(source, translated)
-          options.onSourceComplete?.(source, translated)
-        } catch {
-          failedSources.push(source)
-          options.onSourceFailed?.(source)
-        } finally {
-          done += 1
-          options.onProgress?.(done, total)
-        }
-      })
-    )
+    const batch = uniqueSources.slice(i, i + batchSize)
+    let results: Array<string | null>
+    try {
+      results = await translateTexts(batch)
+    } catch {
+      results = batch.map(() => null)
+    }
+    if (options.signal?.aborted) {
+      return
+    }
+    batch.forEach((source, index) => {
+      const translated = results[index]
+      if (translated) {
+        options.onSourceComplete?.(source, translated)
+      } else {
+        options.onSourceFailed?.(source)
+      }
+    })
   }
-
-  return { bySource, failedSources }
-}
-
-/** 将 batch 结果展开为 full_name -> translated */
-export function mapTranslationsToFullNames(
-  fullNamesBySource: Map<string, string[]>,
-  bySource: Map<string, string>
-): Map<string, string> {
-  const result = new Map<string, string>()
-  for (const [source, fullNames] of fullNamesBySource) {
-    const translated = bySource.get(source)
-    if (!translated) {
-      continue
-    }
-    for (const fullName of fullNames) {
-      result.set(fullName, translated)
-    }
-  }
-  return result
 }

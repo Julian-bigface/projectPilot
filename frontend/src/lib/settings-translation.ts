@@ -2,10 +2,12 @@ export type TranslationSettingsRead = {
   provider: string
   target_lang: string
   supported_target_langs: string[]
+  auto_translate_descriptions: boolean
 }
 
 export type TranslationSettingsUpdate = {
-  target_lang: string
+  target_lang?: string
+  auto_translate_descriptions?: boolean
 }
 
 export type TranslationTestResponse = {

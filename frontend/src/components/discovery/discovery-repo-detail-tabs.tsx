@@ -79,6 +79,7 @@ export function DiscoveryRepoDetailTabs({
 
       <TabsContent value="readme" className={projectDetailTabContentClass}>
         <DiscoveryRepoReadmeTab
+          key={`${owner}/${repo}`}
           owner={owner}
           repo={repo}
           githubUrl={githubUrl}
