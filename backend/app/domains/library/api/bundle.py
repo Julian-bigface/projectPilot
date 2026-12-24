@@ -4,15 +4,18 @@ import json
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Response
+
 from app.core.database import AsyncSession, get_db
 from app.domains.library.api.deps import get_project_library
 from app.domains.library.api.errors import http_error
 from app.domains.library.exceptions import LibraryError
 from app.domains.library.models.library import ProjectLibrary
-from app.domains.library.queries.folder_queries import get_folder_in_library
-from app.domains.library.schemas.folder_bundle import FolderBundleImportRequest, FolderBundleImportResult
+from app.domains.library.schemas.folder_bundle import (
+    FolderBundleImportRequest,
+    FolderBundleImportResult,
+)
+from app.domains.library.services import folder_service
 from app.domains.library.services.bundle_service import build_folder_bundle, import_folder_bundle
-from app.domains.library.exceptions import FolderNotFound
 
 router = APIRouter()
 
@@ -37,9 +40,8 @@ async def export_folder_bundle(
     library: ProjectLibrary = Depends(get_project_library),
     db: AsyncSession = Depends(get_db),
 ) -> Response:
-    if await get_folder_in_library(db, folder_id, library.id) is None:
-        raise http_error(FolderNotFound())
     try:
+        await folder_service.require_folder(db, folder_id, library.id)
         bundle = await build_folder_bundle(db, library.id, folder_id)
     except LibraryError as exc:
         raise http_error(exc) from exc

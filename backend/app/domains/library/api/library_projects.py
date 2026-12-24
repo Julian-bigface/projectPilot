@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Query, Response, status
+
 from app.core.database import AsyncSession, get_db
 from app.domains.library.api.deps import get_project_library
 from app.domains.library.api.errors import http_error
 from app.domains.library.exceptions import LibraryError
 from app.domains.library.models.library import ProjectLibrary
-from app.domains.library.queries.project_queries import list_projects, project_to_read, projects_to_read
 from app.domains.library.schemas.project import ProjectCreate, ProjectRead
 from app.domains.library.services import project_service
 
@@ -24,7 +24,7 @@ async def list_library_projects(
     _start: int = Query(0, ge=0, alias="_start"),
     _end: int | None = Query(None, alias="_end"),
 ) -> list[ProjectRead]:
-    rows, total = await list_projects(
+    items, total = await project_service.list_projects_read(
         db,
         library_id=library.id,
         state=None,
@@ -35,7 +35,7 @@ async def list_library_projects(
         end=_end,
     )
     response.headers["X-Total-Count"] = str(total)
-    return await projects_to_read(db, rows)
+    return items
 
 
 @router.post("", response_model=ProjectRead, status_code=status.HTTP_201_CREATED)
@@ -48,4 +48,4 @@ async def create_library_project(
         project = await project_service.create_project(db, library.id, body)
     except LibraryError as exc:
         raise http_error(exc) from exc
-    return await project_to_read(db, project)
+    return await project_service.hydrate_project(db, project)

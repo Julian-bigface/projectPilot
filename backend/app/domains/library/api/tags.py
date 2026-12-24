@@ -4,12 +4,12 @@ import json
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
+
 from app.core.database import AsyncSession, get_db
 from app.domains.library.api.deps import get_project_library
 from app.domains.library.api.errors import http_error
 from app.domains.library.exceptions import LibraryError
 from app.domains.library.models.library import ProjectLibrary
-from app.domains.library.queries.tag_queries import list_tags as query_tags
 from app.domains.library.schemas.tag import TagCreate, TagRead, TagUpdate
 from app.domains.library.schemas.tag_ai import (
     TagCategoryApplyRequest,
@@ -19,9 +19,9 @@ from app.domains.library.schemas.tag_ai import (
 )
 from app.domains.library.services import tag_service
 from app.domains.library.services.tag_ai import (
-    _prepare_suggest_context,
     apply_tag_category_suggestions,
     iter_suggest_tag_categories_from_context,
+    prepare_suggest_context,
     suggest_tag_categories,
 )
 from app.services.llm.provider import LlmError
@@ -37,7 +37,7 @@ async def list_tags(
     category_id: int | None = Query(None, description="筛选所属分类 id"),
     uncategorized: bool = Query(False, description="仅未分类（忽略 category_id）"),
 ) -> list[TagRead]:
-    return await query_tags(
+    return await tag_service.list_tags_read(
         db, library.id, q=q, category_id=category_id, uncategorized=uncategorized
     )
 
@@ -84,7 +84,7 @@ async def post_suggest_tag_categories_stream(
 ) -> StreamingResponse:
     """NDJSON 流式返回：每完成一批 LLM 请求即推送 proposals。"""
     try:
-        ctx = await _prepare_suggest_context(
+        ctx = await prepare_suggest_context(
             db,
             library_id=library.id,
             tag_ids=body.tag_ids,

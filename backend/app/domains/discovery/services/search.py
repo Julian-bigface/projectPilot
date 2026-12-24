@@ -5,41 +5,19 @@ from typing import Any, Literal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.schemas.discovery import DiscoveryPageRead
-from app.services.discovery_cache import (
+from app.domains.discovery.exceptions import UpstreamError
+from app.domains.discovery.queries.cache import (
     SEARCH_FEED_TTL,
     get_feed_cache,
     search_feed_cache_key,
     set_feed_cache,
 )
-
-FeedCacheTtl = timedelta
-from app.services.discovery_enrich import repo_from_github_json
+from app.domains.discovery.rules import repo_from_github_json
+from app.domains.discovery.schemas.discovery import DiscoveryPageRead
 from app.services.github_client import search_repositories
 
+FeedCacheTtl = timedelta
 SearchSort = Literal["stars", "updated"]
-
-
-def _date_days_ago(days: int) -> str:
-    return (datetime.now(UTC) - timedelta(days=days)).date().isoformat()
-
-
-def build_hot_release_query() -> str:
-    fourteen_days = _date_days_ago(14)
-    return f"stars:>10 archived:false pushed:>={fourteen_days}"
-
-
-def build_most_popular_query() -> str:
-    six_months = _date_days_ago(6 * 30)
-    one_year = _date_days_ago(365)
-    return f"stars:>1000 archived:false created:<{six_months} pushed:>={one_year}"
-
-
-def build_topic_query(topic: str) -> str:
-    cleaned = topic.strip()
-    if cleaned.startswith("topic:"):
-        return f"{cleaned} stars:>10 archived:false"
-    return f"topic:{cleaned} stars:>10 archived:false"
 
 
 async def fetch_search_channel_page(
@@ -70,7 +48,7 @@ async def fetch_search_channel_page(
 
     data = await search_repositories(query, token, sort=sort, page=page, per_page=per_page)
     if data is None:
-        raise RuntimeError("GitHub search request failed")
+        raise UpstreamError("GitHub search request failed")
 
     items_raw = data.get("items")
     if not isinstance(items_raw, list):

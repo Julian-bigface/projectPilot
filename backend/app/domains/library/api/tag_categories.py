@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, status
+
 from app.core.database import AsyncSession, get_db
 from app.domains.library.api.deps import get_project_library
 from app.domains.library.api.errors import http_error
 from app.domains.library.exceptions import LibraryError
 from app.domains.library.models.library import ProjectLibrary
-from app.domains.library.queries.tag_queries import list_tag_categories as query_tag_categories
 from app.domains.library.schemas.tag_category import (
     TagCategoryCreate,
     TagCategoryRead,
@@ -22,7 +22,7 @@ async def list_tag_categories(
     db: AsyncSession = Depends(get_db),
     library: ProjectLibrary = Depends(get_project_library),
 ) -> list[TagCategoryRead]:
-    return await query_tag_categories(db, library.id)
+    return await tag_service.list_tag_categories_read(db, library.id)
 
 
 @router.post("", response_model=TagCategoryRead, status_code=status.HTTP_201_CREATED)

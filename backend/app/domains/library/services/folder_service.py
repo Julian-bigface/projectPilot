@@ -4,16 +4,30 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domains.library.exceptions import FolderNotFound, ValidationError
 from app.domains.library.models.folder import Folder
 from app.domains.library.models.project import Project
 from app.domains.library.models.tag import FolderTag, Tag
-from app.domains.library.queries.folder_queries import get_folder_in_library
-from app.domains.library.rules import blank_to_none
-from app.domains.library.schemas.folder import FolderCreate, FolderReorder, FolderUpdate
+from app.domains.library.queries.folder_queries import (
+    collect_parent_chain,
+    collect_subtree_folder_ids_postorder,
+    folder_to_read,
+    folders_to_read,
+    get_folder_in_library,
+    list_folders_flat,
+    list_sibling_folders,
+    next_sort_order,
+)
+from app.domains.library.rules import (
+    blank_to_none,
+    consecutive_sort_orders,
+    is_complete_reorder,
+    would_create_folder_cycle,
+)
+from app.domains.library.schemas.folder import FolderCreate, FolderRead, FolderReorder, FolderUpdate
 
 _TAG_IDS_OMIT = object()
 
@@ -27,6 +41,18 @@ async def require_folder(db: AsyncSession, folder_id: int, library_id: int) -> F
     if folder is None:
         raise FolderNotFound()
     return folder
+
+
+async def list_folders_read(db: AsyncSession, library_id: int) -> list[FolderRead]:
+    return await folders_to_read(db, await list_folders_flat(db, library_id))
+
+
+async def hydrate_folder(db: AsyncSession, folder: Folder) -> FolderRead:
+    return await folder_to_read(db, folder)
+
+
+async def hydrate_folders(db: AsyncSession, folders: list[Folder]) -> list[FolderRead]:
+    return await folders_to_read(db, folders)
 
 
 async def sync_folder_tags(
@@ -50,48 +76,6 @@ async def sync_folder_tags(
         db.add(FolderTag(folder_id=folder_id, tag_id=tag_id))
 
 
-async def folder_is_ancestor_of(db: AsyncSession, ancestor_id: int, node_id: int | None) -> bool:
-    current = node_id
-    seen: set[int] = set()
-    while current is not None:
-        if current in seen:
-            break
-        seen.add(current)
-        if current == ancestor_id:
-            return True
-        row = await db.get(Folder, current)
-        if row is None:
-            break
-        current = row.parent_id
-    return False
-
-
-async def next_sort_order(db: AsyncSession, parent_id: int | None, library_id: int) -> int:
-    current = await db.scalar(
-        select(func.max(Folder.sort_order)).where(
-            Folder.parent_id == parent_id, Folder.project_library_id == library_id
-        )
-    )
-    return (current if current is not None else -1) + 1
-
-
-async def collect_subtree_folder_ids_postorder(db: AsyncSession, root_id: int) -> list[int]:
-    child_ids = (
-        (
-            await db.execute(
-                select(Folder.id).where(Folder.parent_id == root_id).order_by(Folder.id.asc())
-            )
-        )
-        .scalars()
-        .all()
-    )
-    out: list[int] = []
-    for child_id in child_ids:
-        out.extend(await collect_subtree_folder_ids_postorder(db, child_id))
-    out.append(root_id)
-    return out
-
-
 async def normalize_siblings(
     db: AsyncSession,
     parent_id: int | None,
@@ -99,39 +83,25 @@ async def normalize_siblings(
     *,
     exclude_folder_id: int | None = None,
 ) -> None:
-    stmt = select(Folder).where(
-        Folder.parent_id == parent_id, Folder.project_library_id == library_id
+    rows = await list_sibling_folders(
+        db, parent_id, library_id, exclude_folder_id=exclude_folder_id
     )
-    if exclude_folder_id is not None:
-        stmt = stmt.where(Folder.id != exclude_folder_id)
-    rows = (
-        (await db.execute(stmt.order_by(Folder.sort_order.asc(), Folder.name.asc()))).scalars().all()
-    )
-    for index, row in enumerate(rows):
-        row.sort_order = index
+    sort_map = consecutive_sort_orders([row.id for row in rows])
+    for row in rows:
+        row.sort_order = sort_map[row.id]
 
 
 async def reorder_folders(
     db: AsyncSession, library_id: int, body: FolderReorder
 ) -> list[Folder]:
-    expected = (
-        (
-            await db.execute(
-                select(Folder).where(
-                    Folder.parent_id == body.parent_id,
-                    Folder.project_library_id == library_id,
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
+    expected = await list_sibling_folders(db, body.parent_id, library_id)
     expected_ids = {folder.id for folder in expected}
-    if expected_ids != set(body.ordered_ids) or len(body.ordered_ids) != len(expected_ids):
+    if not is_complete_reorder(expected_ids, body.ordered_ids):
         raise ValidationError("ordered_ids 必须与当前父级下的子文件夹完全一致（各出现一次）")
     by_id = {folder.id: folder for folder in expected}
-    for index, folder_id in enumerate(body.ordered_ids):
-        by_id[folder_id].sort_order = index
+    sort_map = consecutive_sort_orders(body.ordered_ids)
+    for folder_id, order in sort_map.items():
+        by_id[folder_id].sort_order = order
     await db.commit()
     return [by_id[folder_id] for folder_id in body.ordered_ids]
 
@@ -173,7 +143,8 @@ async def update_folder(
             parent = await get_folder_in_library(db, new_parent, library_id)
             if parent is None:
                 raise ValidationError("parent_id 不存在")
-            if await folder_is_ancestor_of(db, folder_id, new_parent):
+            parent_chain = await collect_parent_chain(db, new_parent, library_id)
+            if would_create_folder_cycle(folder_id, parent_chain):
                 raise ValidationError("不能将文件夹移动到其子文件夹下")
         if new_parent != folder.parent_id:
             await normalize_siblings(

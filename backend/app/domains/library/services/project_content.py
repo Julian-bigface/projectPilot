@@ -4,9 +4,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from pydantic import ValidationError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.domains.library.exceptions import DependencyError
@@ -19,17 +18,18 @@ from app.domains.library.schemas.project_github import (
 )
 from app.services.github_client import (
     fetch_readme_from_github,
-    fetch_repo_file_raw,
     fetch_releases,
+    fetch_repo_file_raw,
 )
-from app.services.readme_path import normalize_repo_markdown_path
 from app.services.github_parse import parse_owner_repo
+from app.services.readme_path import normalize_repo_markdown_path
 from app.services.settings_github import effective_github_token, get_github_token_row
 
-_GITHUB_FAILED_DETAIL = (
+GITHUB_FAILED_DETAIL = (
     "无法从 GitHub 获取内容：请配置 Token，或确认仓库为 github.com 且 "
     "full_name / 链接可解析为 owner/repo。"
 )
+_GITHUB_FAILED_DETAIL = GITHUB_FAILED_DETAIL
 
 
 def _parse_github_datetime(iso: str | None) -> datetime | None:
@@ -50,10 +50,10 @@ async def _resolve_owner_repo_token(
 ) -> tuple[str, str, str]:
     token = effective_github_token(await get_github_token_row(db), settings.github_token)
     if not token:
-        raise DependencyError(_GITHUB_FAILED_DETAIL)
+        raise DependencyError(GITHUB_FAILED_DETAIL)
     parsed = parse_owner_repo(project.full_name, project.github_url)
     if not parsed:
-        raise DependencyError(_GITHUB_FAILED_DETAIL)
+        raise DependencyError(GITHUB_FAILED_DETAIL)
     owner, repo = parsed
     return owner, repo, token
 
@@ -80,7 +80,7 @@ async def _sync_default_readme_from_github(
 ) -> ProjectReadmeRead:
     live = await fetch_readme_from_github(owner, repo, token)
     if live is None:
-        raise DependencyError(_GITHUB_FAILED_DETAIL)
+        raise DependencyError(GITHUB_FAILED_DETAIL)
 
     old_sha = project.readme_github_sha
     content_changed = old_sha is not None and live.sha != old_sha
@@ -195,7 +195,7 @@ def _map_release_assets(raw: dict) -> list[ProjectReleaseAssetRead]:
     return assets
 
 
-def _map_release_item(raw: dict) -> ProjectReleaseRead | None:
+def map_release_item(raw: dict) -> ProjectReleaseRead | None:
     tag = raw.get("tag_name")
     if not isinstance(tag, str) or not tag.strip():
         return None
@@ -213,6 +213,9 @@ def _map_release_item(raw: dict) -> ProjectReleaseRead | None:
         draft=bool(raw.get("draft")),
         assets=_map_release_assets(raw),
     )
+
+
+_map_release_item = map_release_item
 
 
 def _releases_cache_fingerprint(items: list[ProjectReleaseRead]) -> str:
@@ -264,7 +267,7 @@ async def _sync_releases_from_github(
     raw_list = await fetch_releases(owner, repo, token)
     items: list[ProjectReleaseRead] = []
     for raw in raw_list:
-        mapped = _map_release_item(raw)
+        mapped = map_release_item(raw)
         if mapped is not None:
             items.append(mapped)
 

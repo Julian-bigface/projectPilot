@@ -313,7 +313,7 @@ class _SuggestContext:
     total_batches: int
 
 
-async def _prepare_suggest_context(
+async def prepare_suggest_context(
     db: AsyncSession,
     *,
     library_id: int,
@@ -475,7 +475,7 @@ async def iter_suggest_tag_categories(
     include_new_categories: bool,
 ):
     """逐批 yield NDJSON 事件（start / batch / done）。"""
-    ctx = await _prepare_suggest_context(
+    ctx = await prepare_suggest_context(
         db,
         library_id=library_id,
         tag_ids=tag_ids,

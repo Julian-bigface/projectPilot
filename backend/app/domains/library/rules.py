@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Protocol
 
 from app.domains.library.schemas.library import FolderTreeNode
-from app.domains.library.schemas.project import PROJECT_STATES, ProjectRead, TagBrief
+from app.domains.library.schemas.project import PROJECT_STATES, TagBrief
 
 
 class FolderLike(Protocol):
@@ -78,6 +79,23 @@ def build_folder_tree(
     return nodes
 
 
+def walk_parent_chain(
+    start_id: int | None, parent_of: Mapping[int, int | None]
+) -> list[int | None]:
+    """从 start_id 沿 parent_of 走到根，末尾附带 None。"""
+    chain: list[int | None] = []
+    current = start_id
+    seen: set[int] = set()
+    while current is not None:
+        chain.append(current)
+        if current in seen or current not in parent_of:
+            break
+        seen.add(current)
+        current = parent_of[current]
+    chain.append(None)
+    return chain
+
+
 def would_create_folder_cycle(ancestor_id: int, parent_chain: list[int | None]) -> bool:
     """parent_chain 是从拟设父节点向上走到根的 id 序列。"""
     seen: set[int] = set()
@@ -90,3 +108,17 @@ def would_create_folder_cycle(ancestor_id: int, parent_chain: list[int | None]) 
         if node_id == ancestor_id:
             return True
     return False
+
+
+def is_complete_reorder(expected_ids: set[int], ordered_ids: Sequence[int]) -> bool:
+    return expected_ids == set(ordered_ids) and len(ordered_ids) == len(expected_ids)
+
+
+def next_sort_order_from_max(current_max: int | None) -> int:
+    if current_max is None:
+        return 0
+    return int(current_max) + 1
+
+
+def consecutive_sort_orders(ids_in_order: Sequence[int]) -> dict[int, int]:
+    return {item_id: index for index, item_id in enumerate(ids_in_order)}

@@ -4,15 +4,15 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from app.models import Base
-from app.domains.library.models.library import ProjectLibrary
-from app.domains.library.models.tag import FolderTag, ProjectTag, Tag, TagCategory
-from app.services.discovery_topic_query import (
+from app.domains.discovery.rules import (
     build_bilingual_query,
     build_multi_topic_or_query,
-    resolve_topic_search,
     slugify_for_github_topic,
 )
+from app.domains.discovery.services.topic import resolve_topic_search
+from app.domains.library.models.library import ProjectLibrary
+from app.domains.library.models.tag import FolderTag, ProjectTag, Tag, TagCategory
+from app.models import Base
 
 
 def test_slugify_for_github_topic():
@@ -126,7 +126,7 @@ async def test_resolve_bilingual_with_mock_translate(
         return "machine learning"
 
     monkeypatch.setattr(
-        "app.services.discovery_topic_query.translate_to_english_for_search",
+        "app.domains.discovery.services.topic.translate_to_english_for_search",
         fake_translate,
     )
 
@@ -151,7 +151,7 @@ async def test_discovery_topic_api_includes_search_meta(
     async def fake_search(*_args, **_kwargs):
         from datetime import UTC, datetime
 
-        from app.schemas.discovery import DiscoveryPageRead
+        from app.domains.discovery.schemas.discovery import DiscoveryPageRead
 
         return DiscoveryPageRead(
             items=[],
@@ -164,7 +164,7 @@ async def test_discovery_topic_api_includes_search_meta(
         )
 
     monkeypatch.setattr(
-        "app.api.discovery.fetch_search_channel_page",
+        "app.domains.discovery.services.channels.fetch_search_channel_page",
         fake_search,
     )
 

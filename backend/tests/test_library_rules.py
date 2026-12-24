@@ -8,9 +8,13 @@ from datetime import UTC, datetime
 from app.domains.library.rules import (
     blank_to_none,
     build_folder_tree,
+    consecutive_sort_orders,
+    is_complete_reorder,
     is_valid_project_state,
+    next_sort_order_from_max,
     normalize_category_name,
     normalize_tag_name,
+    walk_parent_chain,
     would_create_folder_cycle,
 )
 from app.domains.library.schemas.project import ProjectRead, TagBrief
@@ -84,3 +88,20 @@ def test_would_create_folder_cycle() -> None:
     assert would_create_folder_cycle(1, [3, 2, 1])
     assert not would_create_folder_cycle(1, [3, 2, None])
     assert not would_create_folder_cycle(9, [3, 2, 1])
+
+
+def test_walk_parent_chain_stops_at_root_and_cycles() -> None:
+    parent_of = {3: 2, 2: 1, 1: None}
+    assert walk_parent_chain(3, parent_of) == [3, 2, 1, None]
+    assert walk_parent_chain(None, parent_of) == [None]
+    looped = {1: 2, 2: 1}
+    assert walk_parent_chain(1, looped) == [1, 2, 1, None]
+
+
+def test_reorder_and_sort_helpers() -> None:
+    assert is_complete_reorder({1, 2, 3}, [3, 1, 2])
+    assert not is_complete_reorder({1, 2, 3}, [1, 2])
+    assert not is_complete_reorder({1, 2}, [1, 1])
+    assert next_sort_order_from_max(None) == 0
+    assert next_sort_order_from_max(4) == 5
+    assert consecutive_sort_orders([9, 4, 7]) == {9: 0, 4: 1, 7: 2}

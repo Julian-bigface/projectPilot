@@ -36,9 +36,9 @@ from app.domains.library.schemas.project_github import (
     ProjectReleasesRead,
 )
 from app.domains.library.schemas.project_translate import (
+    ReadmeBlocksRead,
     ReadmeBlockTranslateRead,
     ReadmeBlockTranslateRequest,
-    ReadmeBlocksRead,
 )
 
 __all__ = [
@@ -47,6 +47,7 @@ __all__ = [
     "Folder",
     "FolderNotFound",
     "FolderTag",
+    "GITHUB_FAILED_DETAIL",
     "GithubRepoPreviewRead",
     "LibraryError",
     "LibraryNotFound",
@@ -66,9 +67,10 @@ __all__ = [
     "TagCategoryNotFound",
     "TagNotFound",
     "ValidationError",
-    "_GITHUB_FAILED_DETAIL",
-    "_map_release_item",
     "get_project_library",
+    "list_ranked_tag_names_by_category",
+    "list_uncategorized_ranked_tag_names",
+    "map_release_item",
 ]
 
 
@@ -77,8 +79,12 @@ def __getattr__(name: str) -> Any:
         from app.domains.library.api.deps import get_project_library
 
         return get_project_library
-    if name in {"_GITHUB_FAILED_DETAIL", "_map_release_item"}:
+    if name in {"GITHUB_FAILED_DETAIL", "map_release_item"}:
         from app.domains.library.services import project_content
 
         return getattr(project_content, name)
+    if name in {"list_ranked_tag_names_by_category", "list_uncategorized_ranked_tag_names"}:
+        from app.domains.library.queries import tag_queries
+
+        return getattr(tag_queries, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

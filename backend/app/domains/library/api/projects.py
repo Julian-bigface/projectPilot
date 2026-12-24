@@ -3,15 +3,16 @@ from __future__ import annotations
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from fastapi.responses import Response as FastAPIResponse
+
 from app.core.database import AsyncSession, get_db
 from app.domains.library.api.errors import http_error
 from app.domains.library.exceptions import LibraryError
-from app.domains.library.queries.project_queries import (
-    list_projects as query_projects,
-    project_to_read,
-    projects_to_read,
+from app.domains.library.schemas.project import (
+    PROJECT_STATES,
+    ProjectCreate,
+    ProjectRead,
+    ProjectUpdate,
 )
-from app.domains.library.schemas.project import PROJECT_STATES, ProjectCreate, ProjectRead, ProjectUpdate
 from app.domains.library.schemas.project_github import (
     GithubRepoPreviewRead,
     ProjectReadmeRead,
@@ -19,13 +20,16 @@ from app.domains.library.schemas.project_github import (
 )
 from app.domains.library.schemas.project_translate import (
     ProjectTranslateRequest,
+    ReadmeBlocksRead,
     ReadmeBlockTranslateRead,
     ReadmeBlockTranslateRequest,
-    ReadmeBlocksRead,
 )
 from app.domains.library.services import project_service
 from app.domains.library.services.library_service import get_or_create_default_library
-from app.domains.library.services.project_content import fetch_project_readme, fetch_project_releases
+from app.domains.library.services.project_content import (
+    fetch_project_readme,
+    fetch_project_releases,
+)
 from app.domains.library.services.project_translate import (
     list_project_readme_blocks,
     translate_project_description,
@@ -54,7 +58,7 @@ async def list_projects(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"state 须为: {', '.join(PROJECT_STATES)}",
         )
-    rows, total = await query_projects(
+    items, total = await project_service.list_projects_read(
         db,
         library_id=None,
         state=state,
@@ -65,7 +69,7 @@ async def list_projects(
         end=_end,
     )
     response.headers["X-Total-Count"] = str(total)
-    return await projects_to_read(db, rows)
+    return items
 
 
 @router.get("/preview-github", response_model=GithubRepoPreviewRead)
@@ -102,7 +106,7 @@ async def create_project(body: ProjectCreate, db: AsyncSession = Depends(get_db)
         project = await project_service.create_project(db, library_id, body)
     except LibraryError as exc:
         raise http_error(exc) from exc
-    return await project_to_read(db, project)
+    return await project_service.hydrate_project(db, project)
 
 
 @router.post("/{project_id}/refresh-github", response_model=ProjectRead)
@@ -120,7 +124,7 @@ async def refresh_project_github(
         )
     except LibraryError as exc:
         raise http_error(exc) from exc
-    return await project_to_read(db, project)
+    return await project_service.hydrate_project(db, project)
 
 
 @router.post("/{project_id}/restore", response_model=ProjectRead)
@@ -129,7 +133,7 @@ async def restore_project(project_id: int, db: AsyncSession = Depends(get_db)) -
         project = await project_service.restore_project(db, project_id)
     except LibraryError as exc:
         raise http_error(exc) from exc
-    return await project_to_read(db, project)
+    return await project_service.hydrate_project(db, project)
 
 
 @router.delete("/{project_id}/collect", status_code=status.HTTP_204_NO_CONTENT)
@@ -155,7 +159,7 @@ async def get_project(project_id: int, db: AsyncSession = Depends(get_db)) -> Pr
         project = await project_service.get_active_project(db, project_id)
     except LibraryError as exc:
         raise http_error(exc) from exc
-    return await project_to_read(db, project)
+    return await project_service.hydrate_project(db, project)
 
 
 @router.get("/{project_id}/readme", response_model=ProjectReadmeRead)
@@ -256,7 +260,7 @@ async def translate_project(
         ) from err
     await db.commit()
     await db.refresh(project)
-    return await project_to_read(db, project)
+    return await project_service.hydrate_project(db, project)
 
 
 @router.patch("/{project_id}", response_model=ProjectRead)
@@ -269,7 +273,7 @@ async def patch_project(
         project = await project_service.update_project(db, project_id, body)
     except LibraryError as exc:
         raise http_error(exc) from exc
-    return await project_to_read(db, project)
+    return await project_service.hydrate_project(db, project)
 
 
 @router.delete("/{project_id}", response_model=ProjectRead)
@@ -278,4 +282,4 @@ async def delete_project(project_id: int, db: AsyncSession = Depends(get_db)) ->
         project = await project_service.soft_delete_project(db, project_id)
     except LibraryError as exc:
         raise http_error(exc) from exc
-    return await project_to_read(db, project)
+    return await project_service.hydrate_project(db, project)

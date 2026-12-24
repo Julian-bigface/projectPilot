@@ -35,6 +35,8 @@ def test_library_api_does_not_import_sqlalchemy_or_select() -> None:
         for module, _node in _iter_imports(tree):
             if module == "sqlalchemy" or module.startswith("sqlalchemy."):
                 violations.append(f"{path.name}: import {module}")
+            if module.startswith("app.domains.library.queries"):
+                violations.append(f"{path.name}: import {module}")
         for node in ast.walk(tree):
             if isinstance(node, ast.Call):
                 func = node.func
@@ -42,6 +44,29 @@ def test_library_api_does_not_import_sqlalchemy_or_select() -> None:
                 if name == "select":
                     violations.append(f"{path.name}:{node.lineno}: select(")
     assert violations == []
+
+
+def test_library_rules_stay_pure() -> None:
+    path = LIBRARY_DIR / "rules.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    violations: list[str] = []
+    for module, node in _iter_imports(tree):
+        if module == "sqlalchemy" or module.startswith("sqlalchemy."):
+            violations.append(f"rules.py:{getattr(node, 'lineno', '?')}: {module}")
+        if module.startswith("app.domains.library.models") or module.startswith(
+            "app.domains.library.api"
+        ):
+            violations.append(f"rules.py:{getattr(node, 'lineno', '?')}: {module}")
+    assert violations == []
+
+
+def test_library_facade_hides_private_helpers() -> None:
+    import app.domains.library as library
+
+    assert not hasattr(library, "_GITHUB_FAILED_DETAIL")
+    assert not hasattr(library, "_map_release_item")
+    assert hasattr(library, "GITHUB_FAILED_DETAIL")
+    assert hasattr(library, "map_release_item")
 
 
 def test_other_modules_import_library_only_via_facade() -> None:

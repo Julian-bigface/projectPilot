@@ -1,18 +1,14 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, status
+
 from app.api import content_factory as content_factory_module
 from app.core.database import AsyncSession, get_db
-from app.domains.library.api import bundle, folders, library_projects, tags, tag_categories, tree
+from app.domains.library.api import bundle, folders, library_projects, tag_categories, tags, tree
 from app.domains.library.api.deps import get_project_library
 from app.domains.library.api.errors import http_error
 from app.domains.library.exceptions import LibraryError
 from app.domains.library.models.library import ProjectLibrary
-from app.domains.library.queries.library_queries import (
-    list_project_libraries as query_project_libraries,
-    project_libraries_to_read,
-    project_library_to_read,
-)
 from app.domains.library.schemas.project_library import (
     ProjectLibraryCreate,
     ProjectLibraryRead,
@@ -37,8 +33,7 @@ router.include_router(scoped_router)
 
 @router.get("", response_model=list[ProjectLibraryRead])
 async def list_project_libraries(db: AsyncSession = Depends(get_db)) -> list[ProjectLibraryRead]:
-    rows = await query_project_libraries(db)
-    return await project_libraries_to_read(db, rows)
+    return await library_service.list_libraries_read(db)
 
 
 @router.post("", response_model=ProjectLibraryRead, status_code=status.HTTP_201_CREATED)
@@ -50,7 +45,7 @@ async def create_project_library(
         row = await library_service.create_library(db, body)
     except LibraryError as exc:
         raise http_error(exc) from exc
-    return await project_library_to_read(db, row)
+    return await library_service.hydrate_library(db, row)
 
 
 @router.get("/{library_id}", response_model=ProjectLibraryRead)
@@ -58,7 +53,7 @@ async def get_project_library_detail(
     library: ProjectLibrary = Depends(get_project_library),
     db: AsyncSession = Depends(get_db),
 ) -> ProjectLibraryRead:
-    return await project_library_to_read(db, library)
+    return await library_service.hydrate_library(db, library)
 
 
 @router.patch("/{library_id}", response_model=ProjectLibraryRead)
@@ -71,7 +66,7 @@ async def patch_project_library(
         row = await library_service.update_library(db, library, body)
     except LibraryError as exc:
         raise http_error(exc) from exc
-    return await project_library_to_read(db, row)
+    return await library_service.hydrate_library(db, row)
 
 
 @router.delete("/{library_id}", status_code=status.HTTP_204_NO_CONTENT)

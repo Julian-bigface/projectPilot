@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.schemas.discovery import DiscoveryRepoRead
-from app.services.discovery_enrich import is_rss_aggregate_description
+from app.domains.discovery.rules import is_rss_aggregate_description
+from app.domains.discovery.schemas.discovery import DiscoveryPageRead, DiscoveryRepoRead
 from app.services.translation_ephemeral import lookup_cached_descriptions
 
 
@@ -29,3 +29,8 @@ async def attach_description_translations(
         )
         for item, source in zip(items, sources, strict=True)
     ]
+
+
+async def with_page_translations(db: AsyncSession, page: DiscoveryPageRead) -> DiscoveryPageRead:
+    items = await attach_description_translations(db, page.items)
+    return page.model_copy(update={"items": items})

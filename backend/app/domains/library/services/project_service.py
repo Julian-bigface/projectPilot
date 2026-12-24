@@ -12,8 +12,21 @@ from app.domains.library.exceptions import ConflictError, ProjectNotFound, Valid
 from app.domains.library.models.folder import Folder
 from app.domains.library.models.project import Project
 from app.domains.library.models.tag import ProjectTag, Tag
+from app.domains.library.queries.folder_queries import get_folder_in_library
+from app.domains.library.queries.project_queries import (
+    list_projects as query_projects,
+)
+from app.domains.library.queries.project_queries import (
+    project_to_read,
+    projects_to_read,
+)
 from app.domains.library.rules import is_valid_project_state
-from app.domains.library.schemas.project import PROJECT_STATES, ProjectCreate, ProjectUpdate
+from app.domains.library.schemas.project import (
+    PROJECT_STATES,
+    ProjectCreate,
+    ProjectRead,
+    ProjectUpdate,
+)
 from app.domains.library.services.github_sync import (
     sync_project_tags_from_github_topics,
     try_enrich_project_from_github,
@@ -31,10 +44,13 @@ async def ensure_folder_in_library(
 ) -> None:
     if folder_id is None:
         return
+    if library_id is not None:
+        folder = await get_folder_in_library(db, folder_id, library_id)
+        if folder is None:
+            raise ValidationError("folder_id 不存在")
+        return
     folder = await db.get(Folder, folder_id)
     if folder is None:
-        raise ValidationError("folder_id 不存在")
-    if library_id is not None and folder.project_library_id != library_id:
         raise ValidationError("folder_id 不存在")
 
 
@@ -62,6 +78,34 @@ def _require_active(project: Project | None) -> Project:
 
 async def get_active_project(db: AsyncSession, project_id: int) -> Project:
     return _require_active(await db.get(Project, project_id))
+
+
+async def hydrate_project(db: AsyncSession, project: Project) -> ProjectRead:
+    return await project_to_read(db, project)
+
+
+async def list_projects_read(
+    db: AsyncSession,
+    *,
+    library_id: int | None,
+    state: str | None,
+    missing_tags: bool,
+    deleted_only: bool,
+    full_name: str | None,
+    start: int,
+    end: int | None,
+) -> tuple[list[ProjectRead], int]:
+    rows, total = await query_projects(
+        db,
+        library_id=library_id,
+        state=state,
+        missing_tags=missing_tags,
+        deleted_only=deleted_only,
+        full_name=full_name,
+        start=start,
+        end=end,
+    )
+    return await projects_to_read(db, rows), total
 
 
 async def create_project(db: AsyncSession, library_id: int, body: ProjectCreate) -> Project:

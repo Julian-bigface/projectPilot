@@ -8,11 +8,17 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domains.library.exceptions import FolderNotFound, ValidationError
-
 from app.domains.library.models.folder import Folder
-from app.domains.library.models.project import Project
 from app.domains.library.models.library import ProjectLibrary
+from app.domains.library.models.project import Project
 from app.domains.library.models.tag import FolderTag, ProjectTag, Tag, TagCategory
+from app.domains.library.queries.folder_queries import (
+    collect_subtree_folder_ids_postorder,
+    load_tags_map_for_folders,
+    next_sort_order,
+)
+from app.domains.library.queries.project_queries import load_tags_map_for_projects
+from app.domains.library.rules import normalize_tag_name
 from app.domains.library.schemas.folder_bundle import (
     BUNDLE_FORMAT_VERSION,
     BUNDLE_KIND,
@@ -24,25 +30,10 @@ from app.domains.library.schemas.folder_bundle import (
     FolderBundleImportResult,
 )
 from app.domains.library.schemas.project import PROJECT_STATES
-from app.domains.library.rules import normalize_tag_name
 
 
 def _utcnow() -> datetime:
     return datetime.now(UTC)
-
-
-async def collect_subtree_folder_ids(db: AsyncSession, root_id: int) -> list[int]:
-    """子树内所有文件夹 id，后序（子先于父），含 root_id。"""
-    child_ids = (
-        (await db.execute(select(Folder.id).where(Folder.parent_id == root_id).order_by(Folder.id.asc())))
-        .scalars()
-        .all()
-    )
-    out: list[int] = []
-    for cid in child_ids:
-        out.extend(await collect_subtree_folder_ids(db, cid))
-    out.append(root_id)
-    return out
 
 
 def _folder_key(folder_id: int) -> str:
@@ -81,16 +72,13 @@ async def build_folder_bundle(
     lib = await db.get(ProjectLibrary, library_id)
     library_name = lib.name if lib is not None else ""
 
-    subtree_ids = await collect_subtree_folder_ids(db, root_folder_id)
+    subtree_ids = await collect_subtree_folder_ids_postorder(db, root_folder_id)
     id_set = set(subtree_ids)
 
     folders = (
         (await db.execute(select(Folder).where(Folder.id.in_(subtree_ids)))).scalars().all()
     )
     folders_by_id = {f.id: f for f in folders}
-
-    from app.domains.library.queries.folder_queries import load_tags_map_for_folders
-    from app.domains.library.queries.project_queries import load_tags_map_for_projects
 
     ftags = await load_tags_map_for_folders(db, subtree_ids)
     category_ids = {t.category_id for tags in ftags.values() for t in tags if t.category_id is not None}
@@ -291,17 +279,6 @@ async def _unique_folder_name(
         n += 1
 
 
-async def _next_sort_order(db: AsyncSession, parent_id: int | None, library_id: int) -> int:
-    from sqlalchemy import func
-
-    m = await db.scalar(
-        select(func.max(Folder.sort_order)).where(
-            Folder.parent_id == parent_id, Folder.project_library_id == library_id
-        )
-    )
-    return (m if m is not None else -1) + 1
-
-
 async def _existing_github_urls(db: AsyncSession, library_id: int) -> set[str]:
     rows = (
         await db.execute(
@@ -356,7 +333,7 @@ async def import_folder_bundle(
             unique_name = await _unique_folder_name(db, library_id, parent_db_id, spec.name)
             sort_order = spec.sort_order
             if spec.sort_order == 0:
-                sort_order = await _next_sort_order(db, parent_db_id, library_id)
+                sort_order = await next_sort_order(db, parent_db_id, library_id)
             folder = Folder(
                 project_library_id=library_id,
                 parent_id=parent_db_id,

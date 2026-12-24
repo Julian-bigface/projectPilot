@@ -1,4 +1,4 @@
-"""发现中心 SQLite 缓存：趋势 RSS 全榜、Search 分页、仓库 enrich 元数据。"""
+"""发现 feed / 仓库缓存的 SQLite 读写。"""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.schemas.discovery import DiscoveryRepoRead
+from app.domains.discovery.schemas.discovery import DiscoveryRepoRead
 
 TRENDING_FEED_TTL = timedelta(hours=1)
 MOST_POPULAR_FEED_TTL = timedelta(hours=1)
@@ -16,12 +16,22 @@ SEARCH_FEED_TTL = timedelta(minutes=10)
 REPO_CACHE_TTL = timedelta(hours=6)
 
 
-def _utcnow() -> datetime:
+def utcnow() -> datetime:
     return datetime.now(UTC)
 
 
-def _is_fresh(cached_at: datetime, ttl: timedelta) -> bool:
-    return _utcnow() - cached_at < ttl
+def parse_cached_at(raw: str) -> datetime | None:
+    try:
+        cached_at = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+        if cached_at.tzinfo is None:
+            cached_at = cached_at.replace(tzinfo=UTC)
+        return cached_at
+    except ValueError:
+        return None
+
+
+def is_fresh(cached_at: datetime, ttl: timedelta) -> bool:
+    return utcnow() - cached_at < ttl
 
 
 def trending_feed_cache_key(time_range: str) -> str:
@@ -32,9 +42,23 @@ def search_feed_cache_key(channel: str, query: str, page: int, per_page: int) ->
     return f"search:{channel}:{query}:p{page}:pp{per_page}"
 
 
-async def get_feed_cache(
-    db: AsyncSession, cache_key: str, ttl: timedelta
-) -> list[DiscoveryRepoRead] | None:
+def _repos_from_feed_payload(payload_json: str) -> list[DiscoveryRepoRead] | None:
+    try:
+        raw = json.loads(payload_json)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(raw, list):
+        return None
+    items: list[DiscoveryRepoRead] = []
+    for entry in raw:
+        if isinstance(entry, dict):
+            items.append(DiscoveryRepoRead.model_validate(entry))
+    return items
+
+
+async def get_feed_cache_entry(
+    db: AsyncSession, cache_key: str
+) -> tuple[list[DiscoveryRepoRead], datetime] | None:
     row = (
         await db.execute(
             text(
@@ -49,29 +73,29 @@ async def get_feed_cache(
     payload_json, cached_at_raw = row[0], row[1]
     if not payload_json or not cached_at_raw:
         return None
-    try:
-        cached_at = datetime.fromisoformat(str(cached_at_raw).replace("Z", "+00:00"))
-        if cached_at.tzinfo is None:
-            cached_at = cached_at.replace(tzinfo=UTC)
-    except ValueError:
+    cached_at = parse_cached_at(str(cached_at_raw))
+    if cached_at is None:
         return None
-    if not _is_fresh(cached_at, ttl):
+    items = _repos_from_feed_payload(str(payload_json))
+    if items is None:
         return None
-    try:
-        raw = json.loads(payload_json)
-    except json.JSONDecodeError:
+    return items, cached_at
+
+
+async def get_feed_cache(
+    db: AsyncSession, cache_key: str, ttl: timedelta
+) -> list[DiscoveryRepoRead] | None:
+    entry = await get_feed_cache_entry(db, cache_key)
+    if entry is None:
         return None
-    if not isinstance(raw, list):
+    items, cached_at = entry
+    if not is_fresh(cached_at, ttl):
         return None
-    items: list[DiscoveryRepoRead] = []
-    for entry in raw:
-        if isinstance(entry, dict):
-            items.append(DiscoveryRepoRead.model_validate(entry))
     return items
 
 
 async def set_feed_cache(db: AsyncSession, cache_key: str, items: list[DiscoveryRepoRead]) -> None:
-    now = _utcnow()
+    now = utcnow()
     payload = json.dumps([item.model_dump(mode="json") for item in items], ensure_ascii=False)
     await db.execute(
         text(
@@ -100,13 +124,10 @@ async def get_repo_cache(db: AsyncSession, full_name: str) -> DiscoveryRepoRead 
     payload_json, cached_at_raw = row[0], row[1]
     if not payload_json or not cached_at_raw:
         return None
-    try:
-        cached_at = datetime.fromisoformat(str(cached_at_raw).replace("Z", "+00:00"))
-        if cached_at.tzinfo is None:
-            cached_at = cached_at.replace(tzinfo=UTC)
-    except ValueError:
+    cached_at = parse_cached_at(str(cached_at_raw))
+    if cached_at is None:
         return None
-    if not _is_fresh(cached_at, REPO_CACHE_TTL):
+    if not is_fresh(cached_at, REPO_CACHE_TTL):
         return None
     try:
         raw = json.loads(payload_json)
@@ -117,8 +138,10 @@ async def get_repo_cache(db: AsyncSession, full_name: str) -> DiscoveryRepoRead 
     return DiscoveryRepoRead.model_validate(raw)
 
 
-async def set_repo_cache(db: AsyncSession, repo: DiscoveryRepoRead, *, commit: bool = False) -> None:
-    now = _utcnow()
+async def set_repo_cache(
+    db: AsyncSession, repo: DiscoveryRepoRead, *, commit: bool = False
+) -> None:
+    now = utcnow()
     payload = repo.model_dump_json()
     await db.execute(
         text(

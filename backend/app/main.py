@@ -6,13 +6,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api.discovery import router as discovery_router
-from app.domains.library.api.libraries import router as project_libraries_router
-from app.domains.library.api.projects import router as projects_router
 from app.api.settings import router as settings_router
 from app.api.translation import router as translation_router
 from app.core.config import settings
 from app.core.database import init_db
+from app.domains.discovery.api.discovery import router as discovery_router
+from app.domains.library.api.libraries import router as project_libraries_router
+from app.domains.library.api.projects import router as projects_router
 
 _NO_STORE_HEADERS = {"Cache-Control": "no-cache, no-store, must-revalidate"}
 

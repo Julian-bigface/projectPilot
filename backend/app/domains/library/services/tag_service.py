@@ -13,7 +13,16 @@ from app.domains.library.exceptions import (
     ValidationError,
 )
 from app.domains.library.models.tag import FolderTag, ProjectTag, Tag, TagCategory
-from app.domains.library.queries.tag_queries import tag_read_from_row, tag_usage_counts
+from app.domains.library.queries.tag_queries import (
+    list_tag_categories as query_tag_categories,
+)
+from app.domains.library.queries.tag_queries import (
+    list_tags as query_tags,
+)
+from app.domains.library.queries.tag_queries import (
+    tag_read_from_row,
+    tag_usage_counts,
+)
 from app.domains.library.rules import normalize_category_name, normalize_tag_name
 from app.domains.library.schemas.tag import TagCreate, TagRead, TagUpdate
 from app.domains.library.schemas.tag_category import (
@@ -21,6 +30,23 @@ from app.domains.library.schemas.tag_category import (
     TagCategoryRead,
     TagCategoryUpdate,
 )
+
+
+async def list_tags_read(
+    db: AsyncSession,
+    library_id: int,
+    *,
+    q: str | None,
+    category_id: int | None,
+    uncategorized: bool,
+) -> list[TagRead]:
+    return await query_tags(
+        db, library_id, q=q, category_id=category_id, uncategorized=uncategorized
+    )
+
+
+async def list_tag_categories_read(db: AsyncSession, library_id: int) -> list[TagCategoryRead]:
+    return await query_tag_categories(db, library_id)
 
 
 async def create_tag(db: AsyncSession, library_id: int, body: TagCreate) -> TagRead:

@@ -1,46 +1,25 @@
-"""趋势榜按期留档：日榜按 UTC 日、周榜按 ISO 周、月榜按月，同一期内以最新一次拉取为准。"""
+"""趋势榜按期留档的 SQLite 读写。"""
 
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import datetime
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.schemas.discovery import DiscoveryRepoRead, TrendingRange
-from app.services.discovery_snapshot import TrendingSnapshotEntry
+from app.domains.discovery.schemas.discovery import TrendingRange
+from app.domains.discovery.schemas.snapshot import TrendingSnapshotEntry
 
 
-def trending_period_key(time_range: TrendingRange, at: datetime) -> str:
-    moment = at.astimezone(UTC) if at.tzinfo else at.replace(tzinfo=UTC)
-    if time_range == "daily":
-        return moment.strftime("%Y-%m-%d")
-    if time_range == "weekly":
-        iso_year, iso_week, _ = moment.isocalendar()
-        return f"{iso_year}-W{iso_week:02d}"
-    return moment.strftime("%Y-%m")
-
-
-async def record_trending_history(
+async def upsert_trending_history(
     db: AsyncSession,
-    time_range: TrendingRange,
-    items: list[DiscoveryRepoRead],
     *,
-    at: datetime | None = None,
+    time_range: TrendingRange,
+    period_key: str,
+    entries: list[TrendingSnapshotEntry],
+    fetched_at: datetime,
 ) -> None:
-    if not items:
-        return
-    fetched_at = at or datetime.now(UTC)
-    entries = [
-        TrendingSnapshotEntry(
-            full_name=item.full_name,
-            rank=item.rank,
-            stars=item.stars,
-            forks=item.forks,
-        ).model_dump(mode="json")
-        for item in items
-    ]
     await db.execute(
         text(
             "INSERT INTO discovery_trending_history (range, period_key, payload_json, fetched_at) "
@@ -50,18 +29,20 @@ async def record_trending_history(
         ),
         {
             "range": time_range,
-            "period": trending_period_key(time_range, fetched_at),
-            "payload": json.dumps(entries, ensure_ascii=False),
+            "period": period_key,
+            "payload": json.dumps(
+                [entry.model_dump(mode="json") for entry in entries],
+                ensure_ascii=False,
+            ),
             "at": fetched_at.isoformat(),
         },
     )
     await db.commit()
 
 
-async def list_trending_history(
+async def list_trending_history_rows(
     db: AsyncSession, time_range: TrendingRange
 ) -> list[tuple[str, list[TrendingSnapshotEntry]]]:
-    """按期倒序返回 (period_key, 条目列表)。"""
     rows = (
         await db.execute(
             text(

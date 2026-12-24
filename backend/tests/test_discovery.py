@@ -7,32 +7,25 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy import text
 
-from app.services.discovery_history import (
-    list_trending_history,
-    record_trending_history,
-    trending_period_key,
-)
-from app.services.translation_cache import store_many
-
-from app.services.discovery_enrich import (
-    _merge_enriched,
-    is_rss_aggregate_description,
-    pick_repo_description,
-    repo_from_github_json,
-    repo_from_rss_stub,
-)
-from app.services.discovery_search import (
+from app.domains.discovery.queries.cache import MOST_POPULAR_FEED_TTL, TRENDING_FEED_TTL
+from app.domains.discovery.rules import (
+    apply_trending_deltas,
     build_hot_release_query,
     build_most_popular_query,
     build_topic_query,
-)
-from app.services.discovery_snapshot import (
-    TrendingSnapshotEntry,
-    apply_trending_deltas,
     compute_trending_deltas,
+    is_rss_aggregate_description,
+    merge_enriched,
+    parse_trending_rss_xml,
+    pick_repo_description,
+    repo_from_github_json,
+    repo_from_rss_stub,
+    trending_period_key,
+    trending_rss_url,
 )
-from app.services.discovery_trending import parse_trending_rss_xml, trending_rss_url
-from app.services.discovery_cache import MOST_POPULAR_FEED_TTL, TRENDING_FEED_TTL
+from app.domains.discovery.schemas.snapshot import TrendingSnapshotEntry
+from app.domains.discovery.services.history import list_trending_history, record_trending_history
+from app.services.translation_cache import store_many
 
 SAMPLE_RSS = """<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0">
@@ -125,7 +118,7 @@ async def test_trending_baseline_after_second_fetch(
         return SAMPLE_RSS if call == 1 else SAMPLE_RSS_V2
 
     monkeypatch.setattr(
-        "app.services.discovery_trending.fetch_trending_rss_xml",
+        "app.domains.discovery.services.trending.fetch_trending_rss_xml",
         fake_fetch,
     )
 
@@ -202,7 +195,7 @@ def test_merge_enriched_preserves_rss_stars():
         },
         rank=2,
     )
-    merged = _merge_enriched(base, enriched)
+    merged = merge_enriched(base, enriched)
     assert merged.stars == 500
     assert merged.forks == 10
     assert merged.language == "Rust"
@@ -254,7 +247,7 @@ def test_merge_enriched_prefers_github_description():
         },
         rank=1,
     )
-    merged = _merge_enriched(base, enriched)
+    merged = merge_enriched(base, enriched)
     assert merged.description == "Short GitHub tagline"
 
 
@@ -280,14 +273,14 @@ def test_merge_enriched_fills_stars_when_rss_missing():
         },
         rank=1,
     )
-    merged = _merge_enriched(base, enriched)
+    merged = merge_enriched(base, enriched)
     assert merged.stars == 1234
     assert merged.forks == 56
     assert merged.language == "TypeScript"
 
 
 def test_needs_github_enrich_ignores_empty_topics():
-    from app.services.discovery_enrich import _needs_github_enrich
+    from app.domains.discovery.rules import needs_github_enrich
 
     item = repo_from_github_json(
         {
@@ -302,7 +295,7 @@ def test_needs_github_enrich_ignores_empty_topics():
         },
         rank=1,
     )
-    assert _needs_github_enrich(item) is False
+    assert needs_github_enrich(item) is False
 
 
 def test_build_hot_release_query():
@@ -332,7 +325,7 @@ async def test_trending_api_returns_rss_without_enrich(
         return SAMPLE_RSS
 
     monkeypatch.setattr(
-        "app.services.discovery_trending.fetch_trending_rss_xml",
+        "app.domains.discovery.services.trending.fetch_trending_rss_xml",
         fake_fetch,
     )
 
@@ -357,7 +350,7 @@ async def test_trending_api_uses_feed_cache(
         return SAMPLE_RSS
 
     monkeypatch.setattr(
-        "app.services.discovery_trending.fetch_trending_rss_xml",
+        "app.domains.discovery.services.trending.fetch_trending_rss_xml",
         fake_fetch,
     )
 
@@ -393,7 +386,7 @@ async def test_repos_enrich_parallel(
         )
 
     monkeypatch.setattr(
-        "app.services.discovery_enrich._fetch_github_repo",
+        "app.domains.discovery.services.enrich._fetch_github_repo",
         fake_github_repo,
     )
 
@@ -453,7 +446,7 @@ async def test_discovery_repo_readme_ok(
         return ReadmeGithubResult(content="# Hello", sha="abc", path="README.md")
 
     monkeypatch.setattr(
-        "app.services.discovery_repo_content.fetch_readme_from_github",
+        "app.domains.discovery.services.content.fetch_readme_from_github",
         fake_readme,
     )
 
@@ -480,7 +473,9 @@ async def test_discovery_repo_readme_cached_and_fresh_bypass(
         calls += 1
         return ReadmeGithubResult(content=f"# v{calls}", sha="abc", path="README.md")
 
-    monkeypatch.setattr("app.services.discovery_repo_content.fetch_readme_from_github", fake_readme)
+    monkeypatch.setattr(
+        "app.domains.discovery.services.content.fetch_readme_from_github", fake_readme
+    )
 
     first = (await client.get("/discovery/repos/foo/bar/readme")).json()
     second = (await client.get("/discovery/repos/foo/bar/readme")).json()
@@ -527,7 +522,7 @@ async def test_discovery_repo_releases_ok(
         ]
 
     monkeypatch.setattr(
-        "app.services.discovery_repo_content.fetch_releases",
+        "app.domains.discovery.services.content.fetch_releases",
         fake_releases,
     )
 
@@ -563,7 +558,9 @@ async def test_trending_history_overwrites_same_period_and_appends_new(
         call += 1
         return SAMPLE_RSS if call == 1 else SAMPLE_RSS_V2
 
-    monkeypatch.setattr("app.services.discovery_trending.fetch_trending_rss_xml", fake_fetch)
+    monkeypatch.setattr(
+        "app.domains.discovery.services.trending.fetch_trending_rss_xml", fake_fetch
+    )
 
     await client.get("/discovery/trending?range=daily&fresh=true")
     await client.get("/discovery/trending?range=daily&fresh=true")
@@ -615,7 +612,9 @@ async def test_search_channel_backfills_cached_translation(
             ],
         }
 
-    monkeypatch.setattr("app.services.discovery_search.search_repositories", fake_search)
+    monkeypatch.setattr(
+        "app.domains.discovery.services.search.search_repositories", fake_search
+    )
 
     async with _session() as db:
         await store_many(db, "text", {"Hello tool": "你好工具"}, "zh-CN", "google")
@@ -651,6 +650,8 @@ async def test_prune_discovery_search_cache_keeps_recent_and_trending(client: As
         await db.commit()
         keys = {
             row[0]
-            for row in (await db.execute(text("SELECT cache_key FROM discovery_feed_cache"))).fetchall()
+            for row in (
+                await db.execute(text("SELECT cache_key FROM discovery_feed_cache"))
+            ).fetchall()
         }
     assert keys == {"search:topic:new:p1:pp20", "trending:weekly"}
