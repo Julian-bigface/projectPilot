@@ -21,6 +21,8 @@ from app.domains.library.schemas.project_github import (
 from app.domains.library.schemas.project_translate import (
     ProjectTranslateRequest,
     ReadmeBlocksRead,
+    ReadmeBlocksTranslateRead,
+    ReadmeBlocksTranslateRequest,
     ReadmeBlockTranslateRead,
     ReadmeBlockTranslateRequest,
 )
@@ -35,6 +37,7 @@ from app.domains.library.services.project_translate import (
     translate_project_description,
     translate_project_readme,
     translate_project_readme_block,
+    translate_project_readme_blocks,
 )
 from app.services.github_repo_preview import preview_github_repository
 from app.services.readme_image_proxy import fetch_readme_image
@@ -230,6 +233,30 @@ async def translate_project_readme_block_endpoint(
             detail="段落翻译失败，请稍后重试。",
         ) from err
     return ReadmeBlockTranslateRead(translated=translated)
+
+
+@router.post("/{project_id}/translate/readme-blocks", response_model=ReadmeBlocksTranslateRead)
+async def translate_project_readme_blocks_endpoint(
+    project_id: int,
+    body: ReadmeBlocksTranslateRequest,
+    db: AsyncSession = Depends(get_db),
+) -> ReadmeBlocksTranslateRead:
+    try:
+        await project_service.get_active_project(db, project_id)
+        translated = await translate_project_readme_blocks(db, body.contents)
+    except LibraryError as exc:
+        raise http_error(exc) from exc
+    except TranslationError as err:
+        raise HTTPException(
+            status_code=status.HTTP_424_FAILED_DEPENDENCY,
+            detail=str(err),
+        ) from err
+    except Exception as err:
+        raise HTTPException(
+            status_code=status.HTTP_424_FAILED_DEPENDENCY,
+            detail="段落翻译失败，请稍后重试。",
+        ) from err
+    return ReadmeBlocksTranslateRead(translated=translated)
 
 
 @router.post("/{project_id}/translate", response_model=ProjectRead)

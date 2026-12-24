@@ -24,9 +24,9 @@ async def lookup_many(
     kind: TranslationKind,
     sources: list[str],
     target_lang: str,
-    provider: str,
+    provider: str | None = None,
 ) -> dict[str, str]:
-    """返回 原文 -> 译文（仅命中项）。"""
+    """返回 原文 -> 译文（仅命中项）。provider 为空时跨通道复用已有缓存。"""
     by_hash: dict[str, str] = {}
     for source in sources:
         if source:
@@ -35,28 +35,39 @@ async def lookup_many(
         return {}
 
     hits: dict[str, str] = {}
+    hit_rank: dict[str, int] = {}
     hashes = list(by_hash)
+    rank = {"volcengine": 0, "google": 1}
     for start in range(0, len(hashes), _LOOKUP_BATCH):
         batch = hashes[start : start + _LOOKUP_BATCH]
-        params: dict[str, str] = {"kind": kind, "lang": target_lang, "provider": provider}
+        params: dict[str, str] = {"kind": kind, "lang": target_lang}
         placeholders = []
         for i, h in enumerate(batch):
             params[f"h{i}"] = h
             placeholders.append(f":h{i}")
+        provider_clause = ""
+        if provider:
+            params["provider"] = provider
+            provider_clause = "AND provider = :provider "
         rows = (
             await db.execute(
                 text(
-                    "SELECT source_hash, translated_text FROM translation_cache "
-                    "WHERE kind = :kind AND target_lang = :lang AND provider = :provider "
+                    "SELECT source_hash, translated_text, provider FROM translation_cache "
+                    "WHERE kind = :kind AND target_lang = :lang "
+                    f"{provider_clause}"
                     f"AND source_hash IN ({', '.join(placeholders)})"
                 ),
                 params,
             )
         ).fetchall()
-        for h, translated in rows:
+        for h, translated, row_provider in rows:
             source = by_hash.get(h)
-            if source is not None and translated:
+            if source is None or not translated:
+                continue
+            current_rank = rank.get(str(row_provider), 9)
+            if source not in hits or current_rank < hit_rank.get(source, 9):
                 hits[source] = translated
+                hit_rank[source] = current_rank
     return hits
 
 
@@ -65,7 +76,7 @@ async def lookup_one(
     kind: TranslationKind,
     source: str,
     target_lang: str,
-    provider: str,
+    provider: str | None = None,
 ) -> str | None:
     return (await lookup_many(db, kind, [source], target_lang, provider)).get(source)
 

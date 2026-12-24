@@ -36,3 +36,16 @@ class ReadmeBlockTranslateRequest(BaseModel):
 
 class ReadmeBlockTranslateRead(BaseModel):
     translated: str
+
+
+class ReadmeBlocksTranslateRequest(BaseModel):
+    contents: list[str] = Field(
+        ...,
+        min_length=1,
+        max_length=40,
+        description="待翻译的 Markdown 段落列表",
+    )
+
+
+class ReadmeBlocksTranslateRead(BaseModel):
+    translated: list[str]

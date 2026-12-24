@@ -43,3 +43,6 @@ class GoogleTranslationProvider:
         if result is None:
             raise TranslationError("翻译返回为空，请稍后重试。")
         return result
+
+    def translate_many(self, texts: list[str], source_lang: str, target_lang: str) -> list[str]:
+        return [self.translate(text, source_lang, target_lang) for text in texts]

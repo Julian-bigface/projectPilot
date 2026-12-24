@@ -37,6 +37,8 @@ from app.domains.library.schemas.project_github import (
 )
 from app.domains.library.schemas.project_translate import (
     ReadmeBlocksRead,
+    ReadmeBlocksTranslateRead,
+    ReadmeBlocksTranslateRequest,
     ReadmeBlockTranslateRead,
     ReadmeBlockTranslateRequest,
 )
@@ -62,6 +64,8 @@ __all__ = [
     "ReadmeBlockTranslateRead",
     "ReadmeBlockTranslateRequest",
     "ReadmeBlocksRead",
+    "ReadmeBlocksTranslateRead",
+    "ReadmeBlocksTranslateRequest",
     "Tag",
     "TagCategory",
     "TagCategoryNotFound",

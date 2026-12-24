@@ -5,9 +5,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.domains.library import (
+    ReadmeBlocksRead,
     ReadmeBlockTranslateRead,
     ReadmeBlockTranslateRequest,
-    ReadmeBlocksRead,
 )
 from app.schemas.translation import (
     BatchTextTranslateItem,
@@ -16,15 +16,18 @@ from app.schemas.translation import (
     CachedReadmeBlocksRead,
     PlainTextTranslateRead,
     PlainTextTranslateRequest,
+    ReadmeBlocksTranslateRead,
+    ReadmeBlocksTranslateRequest,
 )
+from app.services.translation.provider import TranslationError
 from app.services.translation_ephemeral import (
     list_readme_blocks_ephemeral,
     list_readme_blocks_with_cache,
     translate_plain_text_ephemeral,
     translate_readme_block_ephemeral,
+    translate_readme_blocks_ephemeral,
     translate_texts_batch,
 )
-from app.services.translation.provider import TranslationError
 
 router = APIRouter()
 
@@ -97,3 +100,23 @@ async def post_translate_readme_block_ephemeral(
             detail="段落翻译失败，请稍后重试。",
         ) from err
     return ReadmeBlockTranslateRead(translated=translated)
+
+
+@router.post("/translate-readme-blocks", response_model=ReadmeBlocksTranslateRead)
+async def post_translate_readme_blocks_ephemeral(
+    body: ReadmeBlocksTranslateRequest,
+    db: AsyncSession = Depends(get_db),
+) -> ReadmeBlocksTranslateRead:
+    try:
+        translated = await translate_readme_blocks_ephemeral(db, body.contents)
+    except TranslationError as err:
+        raise HTTPException(
+            status_code=status.HTTP_424_FAILED_DEPENDENCY,
+            detail=str(err),
+        ) from err
+    except Exception as err:
+        raise HTTPException(
+            status_code=status.HTTP_424_FAILED_DEPENDENCY,
+            detail="段落翻译失败，请稍后重试。",
+        ) from err
+    return ReadmeBlocksTranslateRead(translated=translated)

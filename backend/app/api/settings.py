@@ -7,13 +7,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings as app_settings
 from app.core.database import get_db
-from app.schemas.settings_github import (
-    GithubProfileRead,
-    GithubSettingsRead,
-    GithubSettingsUpdate,
-    GithubTestRequest,
-    GithubTestResponse,
-)
 from app.schemas.settings_ai import (
     AiConfigRead,
     AiConfigUpdate,
@@ -21,25 +14,33 @@ from app.schemas.settings_ai import (
     AiSettingsUpdate,
     AiTestResponse,
 )
+from app.schemas.settings_github import (
+    GithubProfileRead,
+    GithubSettingsRead,
+    GithubSettingsUpdate,
+    GithubTestRequest,
+    GithubTestResponse,
+)
 from app.schemas.settings_translation import (
+    TranslationQuotaRead,
     TranslationSettingsRead,
     TranslationSettingsUpdate,
     TranslationTestResponse,
 )
+from app.services.github_client import fetch_github_user, test_github_token
 from app.services.llm import SUPPORTED_PROVIDERS, get_llm_provider
 from app.services.llm.provider import LlmError
 from app.services.recommend_image import ImageProviderError, probe_image_connection
 from app.services.settings_ai import (
+    is_image_only_preset,
     load_ai_config,
     resolve_ai_runtime_config,
-    resolve_provider_preset_id,
-    is_image_only_preset,
     resolve_ai_settings_for_read,
+    resolve_provider_preset_id,
     set_default_provider_api_key,
     update_ai_config,
     update_ai_settings,
 )
-from app.services.github_client import fetch_github_user, test_github_token
 from app.services.settings_github import (
     effective_github_token,
     get_github_token_row,
@@ -48,13 +49,18 @@ from app.services.settings_github import (
 )
 from app.services.settings_translation import (
     get_auto_translate_descriptions,
+    get_volcengine_credentials,
+    key_preview_last_n,
     resolve_translation_settings_for_read,
     set_auto_translate_descriptions,
     set_translation_target_lang,
+    set_volcengine_credentials,
 )
-from app.services.translation import SUPPORTED_TARGET_LANGS, get_translation_provider
+from app.services.translation import SUPPORTED_TARGET_LANGS
 from app.services.translation.markdown_translate import translate_plain_text
 from app.services.translation.provider import TranslationError
+from app.services.translation_runtime import persist_runtime_usage, resolve_runtime_translation
+from app.services.translation_usage import get_month_usage, quota_snapshot
 
 router = APIRouter()
 
@@ -123,11 +129,18 @@ async def post_github_test(
 
 async def _translation_settings_read(db: AsyncSession) -> TranslationSettingsRead:
     provider, target_lang = await resolve_translation_settings_for_read(db)
+    credentials = await get_volcengine_credentials(db)
+    used = await get_month_usage(db)
     return TranslationSettingsRead(
         provider=provider,
         target_lang=target_lang,
         supported_target_langs=list(SUPPORTED_TARGET_LANGS),
         auto_translate_descriptions=await get_auto_translate_descriptions(db),
+        has_volcengine_keys=credentials is not None,
+        volcengine_access_key_preview=(
+            key_preview_last_n(credentials[0]) if credentials is not None else None
+        ),
+        quota=TranslationQuotaRead(**quota_snapshot(used)),
     )
 
 
@@ -149,14 +162,25 @@ async def put_translation_settings(
         await set_translation_target_lang(db, body.target_lang)
     if body.auto_translate_descriptions is not None:
         await set_auto_translate_descriptions(db, body.auto_translate_descriptions)
+    if body.clear_volcengine_keys:
+        await set_volcengine_credentials(db, clear=True)
+    elif (
+        body.volcengine_access_key_id is not None
+        or body.volcengine_secret_access_key is not None
+    ):
+        await set_volcengine_credentials(
+            db,
+            access_key_id=body.volcengine_access_key_id,
+            secret_access_key=body.volcengine_secret_access_key,
+        )
     await db.commit()
     return await _translation_settings_read(db)
 
 
 @router.post("/translation/test", response_model=TranslationTestResponse)
 async def post_translation_test(db: AsyncSession = Depends(get_db)) -> TranslationTestResponse:
-    provider_name, target_lang = await resolve_translation_settings_for_read(db)
-    provider = get_translation_provider(provider_name)
+    _provider_name, target_lang = await resolve_translation_settings_for_read(db)
+    provider = await resolve_runtime_translation(db)
     try:
         sample = await asyncio.to_thread(
             translate_plain_text, provider, "Hello", "en", target_lang
@@ -165,7 +189,16 @@ async def post_translation_test(db: AsyncSession = Depends(get_db)) -> Translati
         return TranslationTestResponse(ok=False, message=str(err))
     except Exception as err:
         return TranslationTestResponse(ok=False, message=f"翻译测试失败：{err}")
-    return TranslationTestResponse(ok=True, sample=sample, message="翻译通道可用")
+    finally:
+        await persist_runtime_usage(db, provider)
+    used_provider = getattr(provider, "last_provider_name", _provider_name)
+    channel = "火山引擎" if used_provider == "volcengine" else "免费 Google"
+    return TranslationTestResponse(
+        ok=True,
+        sample=sample,
+        message=f"翻译通道可用（{channel}）",
+        provider=used_provider if isinstance(used_provider, str) else None,
+    )
 
 
 @router.get("/ai/config", response_model=AiConfigRead)

@@ -25,6 +25,7 @@ from app.core.database import (
     _migrate_sqlite_discovery_cache_tables,
     _migrate_sqlite_project_libraries,
     _migrate_sqlite_repair_orphan_tag_categories,
+    _migrate_sqlite_translation_usage_table,
     get_db,
 )
 from app.main import app
@@ -66,6 +67,7 @@ async def client(tmp_path) -> AsyncGenerator[AsyncClient, None]:
         await conn.run_sync(Base.metadata.create_all)
         await conn.run_sync(_migrate_sqlite_project_libraries)
         await conn.run_sync(_migrate_sqlite_discovery_cache_tables)
+        await conn.run_sync(_migrate_sqlite_translation_usage_table)
         await conn.run_sync(_migrate_sqlite_content_factory_drafts)
         await conn.run_sync(_migrate_sqlite_content_factory_cover_styles)
         await conn.run_sync(_migrate_sqlite_cover_styles_global_scope)

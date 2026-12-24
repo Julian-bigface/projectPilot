@@ -757,6 +757,58 @@
         }
       }
     },
+    "/api/projects/{project_id}/translate/readme-blocks": {
+      "post": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Translate Project Readme Blocks Endpoint",
+        "operationId": "translate_project_readme_blocks_endpoint_api_projects__project_id__translate_readme_blocks_post",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReadmeBlocksTranslateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadmeBlocksTranslateRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/projects/{project_id}/translate": {
       "post": {
         "tags": [
@@ -5224,6 +5276,47 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ReadmeBlockTranslateRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/translation/translate-readme-blocks": {
+      "post": {
+        "tags": [
+          "translation"
+        ],
+        "summary": "Post Translate Readme Blocks Ephemeral",
+        "operationId": "post_translate_readme_blocks_ephemeral_api_translation_translate_readme_blocks_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReadmeBlocksTranslateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadmeBlocksTranslateRead"
                 }
               }
             }
@@ -10316,6 +10409,41 @@
         "type": "object",
         "title": "ReadmeBlocksRead"
       },
+      "ReadmeBlocksTranslateRead": {
+        "properties": {
+          "translated": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Translated"
+          }
+        },
+        "type": "object",
+        "required": [
+          "translated"
+        ],
+        "title": "ReadmeBlocksTranslateRead"
+      },
+      "ReadmeBlocksTranslateRequest": {
+        "properties": {
+          "contents": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 40,
+            "minItems": 1,
+            "title": "Contents",
+            "description": "待翻译的 Markdown 段落列表"
+          }
+        },
+        "type": "object",
+        "required": [
+          "contents"
+        ],
+        "title": "ReadmeBlocksTranslateRequest"
+      },
       "RevealCoverResponse": {
         "properties": {
           "absolute_path": {
@@ -10763,12 +10891,68 @@
         "type": "object",
         "title": "TagUpdate"
       },
+      "TranslationQuotaRead": {
+        "properties": {
+          "period": {
+            "type": "string",
+            "title": "Period",
+            "description": "用量统计月份 YYYY-MM"
+          },
+          "quota_chars": {
+            "type": "integer",
+            "title": "Quota Chars",
+            "description": "火山引擎每月免费字符额度"
+          },
+          "used_chars": {
+            "type": "integer",
+            "title": "Used Chars",
+            "description": "本月已计入火山引擎的源文字符数"
+          },
+          "remaining_chars": {
+            "type": "integer",
+            "title": "Remaining Chars",
+            "description": "距离免费额度剩余字符数"
+          },
+          "used_ratio": {
+            "type": "number",
+            "title": "Used Ratio",
+            "description": "已用比例 0-1"
+          },
+          "fallback_threshold_chars": {
+            "type": "integer",
+            "title": "Fallback Threshold Chars",
+            "description": "开始回退免费通道的字符阈值"
+          },
+          "fallback_threshold_ratio": {
+            "type": "number",
+            "title": "Fallback Threshold Ratio",
+            "description": "回退阈值比例"
+          },
+          "fallback_active": {
+            "type": "boolean",
+            "title": "Fallback Active",
+            "description": "是否已达到回退阈值"
+          }
+        },
+        "type": "object",
+        "required": [
+          "period",
+          "quota_chars",
+          "used_chars",
+          "remaining_chars",
+          "used_ratio",
+          "fallback_threshold_chars",
+          "fallback_threshold_ratio",
+          "fallback_active"
+        ],
+        "title": "TranslationQuotaRead"
+      },
       "TranslationSettingsRead": {
         "properties": {
           "provider": {
             "type": "string",
             "title": "Provider",
-            "description": "翻译 Provider（首版固定 google）"
+            "description": "当前实际使用的翻译通道：volcengine 或 google"
           },
           "target_lang": {
             "type": "string",
@@ -10788,12 +10972,35 @@
             "title": "Auto Translate Descriptions",
             "description": "发现频道列表是否自动翻译简介并默认显示译文",
             "default": true
+          },
+          "has_volcengine_keys": {
+            "type": "boolean",
+            "title": "Has Volcengine Keys",
+            "description": "是否已保存火山引擎 AccessKey",
+            "default": false
+          },
+          "volcengine_access_key_preview": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Volcengine Access Key Preview",
+            "description": "AccessKey ID 末四位预览"
+          },
+          "quota": {
+            "$ref": "#/components/schemas/TranslationQuotaRead",
+            "description": "火山引擎本月免费额度进度"
           }
         },
         "type": "object",
         "required": [
           "provider",
-          "target_lang"
+          "target_lang",
+          "quota"
         ],
         "title": "TranslationSettingsRead"
       },
@@ -10822,6 +11029,41 @@
               }
             ],
             "title": "Auto Translate Descriptions"
+          },
+          "volcengine_access_key_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Volcengine Access Key Id"
+          },
+          "volcengine_secret_access_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 256
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Volcengine Secret Access Key"
+          },
+          "clear_volcengine_keys": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clear Volcengine Keys"
           }
         },
         "type": "object",
@@ -10854,6 +11096,17 @@
               }
             ],
             "title": "Message"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
           }
         },
         "type": "object",

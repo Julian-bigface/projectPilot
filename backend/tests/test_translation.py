@@ -29,6 +29,16 @@ class _MockProvider:
         return f"{self.prefix}{text}"
 
 
+class _BatchMockProvider(_MockProvider):
+    def __init__(self, prefix: str = "[T]") -> None:
+        super().__init__(prefix=prefix)
+        self.many_calls: list[list[str]] = []
+
+    def translate_many(self, texts: list[str], source_lang: str, target_lang: str) -> list[str]:
+        self.many_calls.append(list(texts))
+        return [self.translate(text, source_lang, target_lang) for text in texts]
+
+
 def test_split_markdown_segments_empty() -> None:
     assert split_markdown_segments("") == []
 
@@ -94,7 +104,7 @@ def test_translate_markdown_unwraps_html_fence() -> None:
     assert '<a href="https://example.com">' in out
     assert 'src="./screenshot.png"' in out
     assert "[T]Intro paragraph." in out
-    assert "[T]\n\nFooter text." in out
+    assert "[T]Footer text." in out
     for call_text, _, _ in provider.calls:
         assert "```" not in call_text
 
@@ -174,6 +184,92 @@ def test_translate_plain_text_ok() -> None:
     assert translate_plain_text(provider, "Hello", "auto", "zh-CN") == "[T]Hello"
 
 
+def test_translate_preserves_heading_marker_space() -> None:
+    provider = _MockProvider()
+    out = translate_markdown_block(provider, "# Fire-Flyer File System (3FS)", "auto", "zh-CN")
+    assert out.startswith("# ")
+    assert "[T]Fire-Flyer File System (3FS)" in out
+    for call_text, _, _ in provider.calls:
+        assert not call_text.lstrip().startswith("#")
+
+
+def test_translate_preserves_nested_badge_links() -> None:
+    provider = _MockProvider()
+    block = (
+        "[![License](https://img.shields.io/badge/LICENSE-MIT-blue.svg)](LICENSE)\n"
+        "[![Paper](https://img.shields.io/badge/Paper-PDF-b31b1b.svg)](docs/3fs_paper.pdf)"
+    )
+    out = translate_markdown_block(provider, block, "auto", "zh-CN")
+    license_badge = "[![License](https://img.shields.io/badge/LICENSE-MIT-blue.svg)](LICENSE)"
+    paper_badge = "[![Paper](https://img.shields.io/badge/Paper-PDF-b31b1b.svg)](docs/3fs_paper.pdf)"
+    assert license_badge in out
+    assert paper_badge in out
+    for call_text, _, _ in provider.calls:
+        assert "LICENSE" not in call_text
+        assert "3fs_paper.pdf" not in call_text
+        assert "](" not in call_text
+
+
+def test_translate_preserves_gfm_alert_and_blockquote() -> None:
+    provider = _MockProvider()
+    block = (
+        "> [!NOTE]\n"
+        "> Compared with `main`, this branch adds support."
+    )
+    out = translate_markdown_block(provider, block, "auto", "zh-CN")
+    assert out.startswith("> [!NOTE]\n> ")
+    assert "`main`" in out
+    for call_text, _, _ in provider.calls:
+        assert "[!NOTE]" not in call_text
+        assert not call_text.lstrip().startswith(">")
+
+
+def test_translate_preserves_nested_list_markers() -> None:
+    provider = _MockProvider()
+    block = (
+        "- Performance and Usability\n"
+        "  - **Disaggregated Architecture**: Combines throughput."
+    )
+    out = translate_markdown_block(provider, block, "auto", "zh-CN")
+    assert out.startswith("- ")
+    assert "\n  - " in out
+    for call_text, _, _ in provider.calls:
+        assert not call_text.startswith("-")
+        assert not call_text.startswith("  -")
+
+
+def test_translate_markdown_block_batches_translatable_runs() -> None:
+    provider = _BatchMockProvider()
+    block = "Use `align=center` and see [docs](https://example.com) for details."
+    out = translate_markdown_block(provider, block, "auto", "zh-CN")
+    assert "`align=center`" in out
+    assert "[docs](https://example.com)" in out
+    assert "[T]" in out
+    assert len(provider.many_calls) == 1
+    assert len(provider.many_calls[0]) >= 2
+    assert provider.calls == [(text, "auto", "zh-CN") for text in provider.many_calls[0]]
+
+
+def test_translate_markdown_batches_runs_across_blocks() -> None:
+    from app.services.translation.markdown_translate import translate_markdown_blocks
+
+    provider = _BatchMockProvider(prefix="R:")
+    blocks = [
+        "First paragraph.",
+        "See [docs](https://example.com) and `code` now.",
+        "```python\nx = 1\n```",
+        "Last paragraph.",
+    ]
+    out = translate_markdown_blocks(provider, blocks, "auto", "zh-CN")
+    assert out[0] == "R:First paragraph."
+    assert "[docs](https://example.com)" in out[1]
+    assert "`code`" in out[1]
+    assert out[2] == "```python\nx = 1\n```"
+    assert out[3] == "R:Last paragraph."
+    assert len(provider.many_calls) == 1
+    assert "```python" not in "".join(provider.many_calls[0])
+
+
 async def _create_project(client: AsyncClient) -> int:
     res = await client.post(
         "/projects",
@@ -195,6 +291,8 @@ async def test_settings_translation_get_put(client: AsyncClient) -> None:
     data = res.json()
     assert data["provider"] == "google"
     assert data["target_lang"] == "zh-CN"
+    assert data["has_volcengine_keys"] is False
+    assert data["quota"]["quota_chars"] == 2_000_000
 
     res = await client.put("/settings/translation", json={"target_lang": "en"})
     assert res.status_code == 200
@@ -219,10 +317,13 @@ async def test_post_translate_description(client: AsyncClient, monkeypatch: pyte
 
     mock = _MockProvider(prefix="ZH:")
 
-    def _fake_get_provider(_name: str):
+    async def _fake_resolve(_db):
         return mock
 
-    monkeypatch.setattr("app.domains.library.services.project_translate.get_translation_provider", _fake_get_provider)
+    monkeypatch.setattr(
+        "app.domains.library.services.project_translate.resolve_runtime_translation",
+        _fake_resolve,
+    )
 
     res = await client.post(
         f"/projects/{project_id}/translate",
@@ -247,7 +348,14 @@ async def test_post_translate_readme(client: AsyncClient, monkeypatch: pytest.Mo
         "app.domains.library.services.project_translate.ensure_default_readme_content",
         _fake_ensure_readme,
     )
-    monkeypatch.setattr("app.domains.library.services.project_translate.get_translation_provider", lambda _n: mock)
+
+    async def _fake_resolve(_db):
+        return mock
+
+    monkeypatch.setattr(
+        "app.domains.library.services.project_translate.resolve_runtime_translation",
+        _fake_resolve,
+    )
 
     res = await client.post(
         f"/projects/{project_id}/translate",
@@ -256,7 +364,7 @@ async def test_post_translate_readme(client: AsyncClient, monkeypatch: pytest.Mo
     assert res.status_code == 200
     body = res.json()
     assert body["readme_translated"] is not None
-    assert "R:# Title" in body["readme_translated"]
+    assert "# R:Title" in body["readme_translated"]
     assert "Body text" in body["readme_translated"]
 
 
@@ -266,9 +374,12 @@ async def test_post_translate_text_ephemeral(
 ) -> None:
     mock = _MockProvider(prefix="ZH:")
 
+    async def _fake_resolve(_db):
+        return mock
+
     monkeypatch.setattr(
-        "app.services.translation_ephemeral.get_translation_provider",
-        lambda _n: mock,
+        "app.services.translation_ephemeral.resolve_runtime_translation",
+        _fake_resolve,
     )
 
     res = await client.post(
@@ -284,7 +395,14 @@ async def test_translate_text_uses_local_cache(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     mock = _MockProvider(prefix="ZH:")
-    monkeypatch.setattr("app.services.translation_ephemeral.get_translation_provider", lambda _n: mock)
+
+    async def _fake_resolve(_db):
+        return mock
+
+    monkeypatch.setattr(
+        "app.services.translation_ephemeral.resolve_runtime_translation",
+        _fake_resolve,
+    )
 
     for _ in range(2):
         res = await client.post("/translation/translate-text", json={"content": "Hello cache"})
@@ -305,7 +423,14 @@ async def test_translate_texts_batch_partial_failure_and_cache(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     mock = _FlakyProvider(prefix="ZH:")
-    monkeypatch.setattr("app.services.translation_ephemeral.get_translation_provider", lambda _n: mock)
+
+    async def _fake_resolve(_db):
+        return mock
+
+    monkeypatch.setattr(
+        "app.services.translation_ephemeral.resolve_runtime_translation",
+        _fake_resolve,
+    )
 
     res = await client.post(
         "/translation/translate-texts",
@@ -328,7 +453,14 @@ async def test_readme_blocks_cached_partial_hit(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     mock = _MockProvider(prefix="R:")
-    monkeypatch.setattr("app.services.translation_ephemeral.get_translation_provider", lambda _n: mock)
+
+    async def _fake_resolve(_db):
+        return mock
+
+    monkeypatch.setattr(
+        "app.services.translation_ephemeral.resolve_runtime_translation",
+        _fake_resolve,
+    )
 
     res = await client.post("/translation/translate-readme-block", json={"content": "First para."})
     assert res.status_code == 200
@@ -387,3 +519,39 @@ async def test_post_translate_readme_block_ephemeral(
     )
     assert res.status_code == 200
     assert res.json()["translated"].startswith("translated:")
+
+
+@pytest.mark.asyncio
+async def test_translate_readme_blocks_batch_uses_cache_and_one_provider(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mock = _BatchMockProvider(prefix="R:")
+    resolve_count = 0
+
+    async def _fake_resolve(_db):
+        nonlocal resolve_count
+        resolve_count += 1
+        return mock
+
+    monkeypatch.setattr(
+        "app.services.translation_ephemeral.resolve_runtime_translation",
+        _fake_resolve,
+    )
+
+    first = await client.post(
+        "/translation/translate-readme-blocks",
+        json={"contents": ["First para.", "Second para."]},
+    )
+    assert first.status_code == 200
+    assert first.json()["translated"] == ["R:First para.", "R:Second para."]
+    assert resolve_count == 1
+    assert len(mock.many_calls) == 1
+
+    second = await client.post(
+        "/translation/translate-readme-blocks",
+        json={"contents": ["First para.", "Third para."]},
+    )
+    assert second.status_code == 200
+    assert second.json()["translated"] == ["R:First para.", "R:Third para."]
+    assert resolve_count == 2
+    assert mock.many_calls[-1] == ["Third para."]

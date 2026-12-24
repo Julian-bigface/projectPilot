@@ -344,6 +344,7 @@ async def init_db() -> None:
         await conn.run_sync(_migrate_sqlite_add_project_readme_cache_columns)
         await conn.run_sync(_migrate_sqlite_add_project_releases_cache_columns)
         await conn.run_sync(_migrate_sqlite_discovery_cache_tables)
+        await conn.run_sync(_migrate_sqlite_translation_usage_table)
         await conn.run_sync(_prune_sqlite_discovery_search_cache)
         await conn.run_sync(_migrate_sqlite_content_factory_drafts)
         await conn.run_sync(_migrate_sqlite_content_factory_cover_styles)
@@ -432,6 +433,25 @@ def _migrate_sqlite_discovery_cache_tables(sync_conn) -> None:
                 ")"
             )
         )
+
+
+def _migrate_sqlite_translation_usage_table(sync_conn) -> None:
+    from sqlalchemy import inspect, text
+
+    insp = inspect(sync_conn)
+    if insp.has_table("translation_usage"):
+        return
+    sync_conn.execute(
+        text(
+            "CREATE TABLE translation_usage ("
+            "provider TEXT NOT NULL, "
+            "period_key TEXT NOT NULL, "
+            "chars_used INTEGER NOT NULL, "
+            "updated_at TEXT NOT NULL, "
+            "PRIMARY KEY (provider, period_key)"
+            ")"
+        )
+    )
 
 
 DISCOVERY_SEARCH_CACHE_RETENTION_DAYS = 7
