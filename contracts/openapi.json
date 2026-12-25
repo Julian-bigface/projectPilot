@@ -4691,6 +4691,66 @@
         }
       }
     },
+    "/api/settings/desktop": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Get Desktop Settings Api",
+        "operationId": "get_desktop_settings_api_api_settings_desktop_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesktopSettingsRead"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Put Desktop Settings Api",
+        "operationId": "put_desktop_settings_api_api_settings_desktop_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DesktopSettingsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesktopSettingsRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/settings/github": {
       "get": {
         "tags": [
@@ -8120,6 +8180,105 @@
           "prompt_template"
         ],
         "title": "CoverStyleWrite"
+      },
+      "DesktopSettingsRead": {
+        "properties": {
+          "autostart_enabled": {
+            "type": "boolean",
+            "title": "Autostart Enabled",
+            "description": "是否开机自启（镜像操作系统状态）",
+            "default": false
+          },
+          "daily_trending_enabled": {
+            "type": "boolean",
+            "title": "Daily Trending Enabled",
+            "description": "是否启用每日趋势弹窗",
+            "default": true
+          },
+          "daily_trending_time": {
+            "type": "string",
+            "title": "Daily Trending Time",
+            "description": "每日趋势弹窗本地时间 HH:MM",
+            "default": "09:00"
+          },
+          "daily_trending_last_shown_on": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Trending Last Shown On",
+            "description": "上次自动弹出的本地日期 YYYY-MM-DD"
+          }
+        },
+        "type": "object",
+        "title": "DesktopSettingsRead"
+      },
+      "DesktopSettingsUpdate": {
+        "properties": {
+          "autostart_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Autostart Enabled"
+          },
+          "daily_trending_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Trending Enabled"
+          },
+          "daily_trending_time": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 5
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Trending Time"
+          },
+          "daily_trending_last_shown_on": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 10
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Trending Last Shown On"
+          },
+          "clear_daily_trending_last_shown_on": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clear Daily Trending Last Shown On"
+          }
+        },
+        "type": "object",
+        "title": "DesktopSettingsUpdate"
       },
       "DiscoveryEnrichEntry": {
         "properties": {

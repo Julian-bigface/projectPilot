@@ -12,10 +12,11 @@ use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_shell::process::CommandChild;
 use tauri_plugin_shell::ShellExt;
 
+mod desktop;
 mod updater;
 
-const DESKTOP_PORT: u16 = 38472;
-const DEV_VITE_PORT: u16 = 5273;
+pub(crate) const DESKTOP_PORT: u16 = 38472;
+pub(crate) const DEV_VITE_PORT: u16 = 5273;
 /// PyInstaller onefile sidecar can be slow on first launch.
 const HEALTH_TIMEOUT_SECS: u64 = 120;
 
@@ -60,7 +61,7 @@ fn show_startup_error(message: &str) {
     .show();
 }
 
-fn is_in_app_web_origin(url: &url::Url) -> bool {
+pub(crate) fn is_in_app_web_origin(url: &url::Url) -> bool {
   if url.scheme() == "tauri" || url.scheme() == "asset" {
     return true;
   }
@@ -75,7 +76,7 @@ fn is_in_app_web_origin(url: &url::Url) -> bool {
   cfg!(debug_assertions) && host == Some("localhost") && port == Some(DEV_VITE_PORT)
 }
 
-fn open_external_in_system_browser(app: &tauri::AppHandle, url: &url::Url) {
+pub(crate) fn open_external_in_system_browser(app: &tauri::AppHandle, url: &url::Url) {
   if !matches!(url.scheme(), "http" | "https" | "mailto" | "tel") {
     return;
   }
@@ -229,11 +230,12 @@ pub(crate) fn kill_sidecar(app: &tauri::AppHandle) {
 pub fn run() {
   tauri::Builder::default()
     .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
-      if let Some(window) = app.get_webview_window("main") {
-        let _ = window.show();
-        let _ = window.set_focus();
-      }
+      desktop::show_main_window(app);
     }))
+    .plugin(tauri_plugin_autostart::init(
+      tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+      Some(vec!["--hidden"]),
+    ))
     .plugin(tauri_plugin_opener::init())
     .plugin(tauri_plugin_shell::init())
     .plugin(tauri_plugin_updater::Builder::new().build())
@@ -277,28 +279,16 @@ pub fn run() {
           )
         };
 
+        let _ = ensure_app_dirs(&app_data_root());
         let app_handle = app.handle().clone();
-        WebviewWindowBuilder::new(app, "main", url)
+        let window = WebviewWindowBuilder::new(app, "main", url)
           .title("Project Pilot")
           .inner_size(1280.0, 800.0)
           .center()
-          .visible(true)
+          .visible(!desktop::launched_hidden())
           .on_navigation({
             let app_handle = app_handle.clone();
-            move |nav_url| {
-              if is_in_app_web_origin(nav_url) {
-                if nav_url.path() == updater::CHECK_UPDATE_PATH {
-                  updater::spawn_check(app_handle.clone(), updater::CheckMode::Manual);
-                  return false;
-                }
-                return true;
-              }
-              if matches!(nav_url.scheme(), "http" | "https" | "mailto" | "tel") {
-                open_external_in_system_browser(&app_handle, nav_url);
-                return false;
-              }
-              false
-            }
+            move |nav_url| desktop::handle_app_navigation(&app_handle, nav_url)
           })
           .on_new_window({
             let app_handle = app_handle.clone();
@@ -314,10 +304,14 @@ pub fn run() {
           })
           .build()
           .map_err(|e| e.to_string())?;
+        desktop::attach_main_window_events(&window);
+        desktop::setup_tray(app)?;
         append_startup_log(
           &app_data_root().join("logs"),
           "main window created",
         );
+        desktop::spawn_autostart_sync(app.handle().clone());
+        desktop::spawn_daily_scheduler(app.handle().clone());
         updater::spawn_check(app.handle().clone(), updater::CheckMode::Startup);
         Ok(())
       })();

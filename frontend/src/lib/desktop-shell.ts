@@ -1,0 +1,34 @@
+import { isDesktopShell } from "@/lib/open-external-url"
+
+/** 与 src-tauri/src/desktop.rs 路径保持一致。 */
+export const DESKTOP_AUTOSTART_ENABLE_PATH = "/__desktop/autostart/enable"
+export const DESKTOP_AUTOSTART_DISABLE_PATH = "/__desktop/autostart/disable"
+export const DESKTOP_OPEN_DISCOVERY_PATH = "/__desktop/open-discovery"
+export const DESKTOP_OPEN_TRENDING_PATH = "/__desktop/open-trending"
+export const DESKTOP_DAILY_POPUP_HIDE_PATH = "/__desktop/daily-popup/hide"
+
+export function isDailyTrendingPopupView(search = window.location.search): boolean {
+  return new URLSearchParams(search).get("view") === "daily-trending"
+}
+
+function navigateDesktopShell(path: string): void {
+  if (!isDesktopShell()) return
+  window.location.href = path
+}
+
+export function requestDesktopAutostart(enabled: boolean): void {
+  navigateDesktopShell(enabled ? DESKTOP_AUTOSTART_ENABLE_PATH : DESKTOP_AUTOSTART_DISABLE_PATH)
+}
+
+export function requestDesktopOpenDiscovery(owner: string, repo: string): void {
+  const params = new URLSearchParams({ owner, repo })
+  navigateDesktopShell(`${DESKTOP_OPEN_DISCOVERY_PATH}?${params.toString()}`)
+}
+
+export function requestDesktopOpenDailyTrending(): void {
+  navigateDesktopShell(DESKTOP_OPEN_TRENDING_PATH)
+}
+
+export function requestDesktopHideDailyPopup(): void {
+  navigateDesktopShell(DESKTOP_DAILY_POPUP_HIDE_PATH)
+}

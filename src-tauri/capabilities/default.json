@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Default permissions for Project Pilot desktop",
-  "windows": ["main"],
+  "windows": ["main", "daily-trending"],
   "remote": {
     "urls": [
       "http://127.0.0.1:38472",

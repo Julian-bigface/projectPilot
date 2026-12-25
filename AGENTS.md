@@ -9,7 +9,7 @@ Project Pilot 是 Tauri 2 桌面应用：Tauri 壳用 WebView 加载 `frontend/`
 
 ## 约束
 
-- Tauri 壳只管窗口、sidecar 生命周期、外链和在线更新，业务逻辑不写进 Rust。
+- Tauri 壳只管窗口、系统托盘、开机自启、每日趋势提醒窗口、sidecar 生命周期、外链和在线更新，业务逻辑不写进 Rust。
 - 前端不依赖 Tauri IPC（生产态页面来自 sidecar 的 HTTP 地址）；需要壳能力时用「同源导航 + Rust `on_navigation` 拦截」。
 - 前端功能在桌面与浏览器开发态都要能用；仅桌面可用的入口用 `isDesktopShell()` 判断。
 - 改了后端 API，在仓库根目录运行 `python scripts/export_openapi.py`，提交 [`contracts/openapi.json`](contracts/openapi.json)，并同步前端调用方。

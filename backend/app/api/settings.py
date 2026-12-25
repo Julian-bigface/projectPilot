@@ -14,6 +14,7 @@ from app.schemas.settings_ai import (
     AiSettingsUpdate,
     AiTestResponse,
 )
+from app.schemas.settings_desktop import DesktopSettingsRead, DesktopSettingsUpdate
 from app.schemas.settings_github import (
     GithubProfileRead,
     GithubSettingsRead,
@@ -41,6 +42,15 @@ from app.services.settings_ai import (
     update_ai_config,
     update_ai_settings,
 )
+from app.services.settings_desktop import (
+    get_desktop_settings,
+    is_valid_daily_trending_time,
+    is_valid_local_date,
+    set_autostart_enabled,
+    set_daily_trending_enabled,
+    set_daily_trending_last_shown_on,
+    set_daily_trending_time,
+)
 from app.services.settings_github import (
     effective_github_token,
     get_github_token_row,
@@ -63,6 +73,41 @@ from app.services.translation_runtime import persist_runtime_usage, resolve_runt
 from app.services.translation_usage import get_month_usage, quota_snapshot
 
 router = APIRouter()
+
+
+@router.get("/desktop", response_model=DesktopSettingsRead)
+async def get_desktop_settings_api(
+    db: AsyncSession = Depends(get_db),
+) -> DesktopSettingsRead:
+    return await get_desktop_settings(db)
+
+
+@router.put("/desktop", response_model=DesktopSettingsRead)
+async def put_desktop_settings_api(
+    body: DesktopSettingsUpdate, db: AsyncSession = Depends(get_db)
+) -> DesktopSettingsRead:
+    if body.daily_trending_time is not None:
+        if not is_valid_daily_trending_time(body.daily_trending_time):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="daily_trending_time 须为 HH:MM",
+            )
+        await set_daily_trending_time(db, body.daily_trending_time)
+    if body.daily_trending_last_shown_on is not None:
+        if not is_valid_local_date(body.daily_trending_last_shown_on):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="daily_trending_last_shown_on 须为 YYYY-MM-DD",
+            )
+        await set_daily_trending_last_shown_on(db, body.daily_trending_last_shown_on)
+    elif body.clear_daily_trending_last_shown_on:
+        await set_daily_trending_last_shown_on(db, None)
+    if body.autostart_enabled is not None:
+        await set_autostart_enabled(db, body.autostart_enabled)
+    if body.daily_trending_enabled is not None:
+        await set_daily_trending_enabled(db, body.daily_trending_enabled)
+    await db.commit()
+    return await get_desktop_settings(db)
 
 
 @router.get("/github", response_model=GithubSettingsRead)

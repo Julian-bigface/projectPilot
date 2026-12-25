@@ -31,10 +31,23 @@ import { ThemeAwareToaster } from "@/components/theme-aware-toaster"
 import { WelcomeGate } from "@/components/welcome/welcome-gate"
 import { GithubSettingsDialogProvider } from "@/context/github-settings-dialog"
 import { TranslationSettingsDialogProvider } from "@/context/translation-settings-dialog"
+import { DesktopSettingsDialogProvider } from "@/context/desktop-settings-dialog"
+import { isDailyTrendingPopupView } from "@/lib/desktop-shell"
+import { DailyTrendingPopup } from "@/pages/desktop/daily-trending-popup"
 
 const queryClient = new QueryClient()
 
 export default function App() {
+  if (typeof window !== "undefined" && isDailyTrendingPopupView()) {
+    return (
+      <ThemeProvider>
+        <QueryClientProvider client={queryClient}>
+          <DailyTrendingPopup />
+        </QueryClientProvider>
+      </ThemeProvider>
+    )
+  }
+
   return (
     <ThemeProvider>
     <QueryClientProvider client={queryClient}>
@@ -58,6 +71,7 @@ export default function App() {
               >
                 <GithubSettingsDialogProvider>
                 <TranslationSettingsDialogProvider>
+                <DesktopSettingsDialogProvider>
                 <WelcomeGate>
                 <Routes>
                   <Route path="/settings/*" element={<SettingsLayout />} />
@@ -107,6 +121,7 @@ export default function App() {
                   </Route>
                 </Routes>
                 </WelcomeGate>
+                </DesktopSettingsDialogProvider>
                 </TranslationSettingsDialogProvider>
                 </GithubSettingsDialogProvider>
                 </Refine>

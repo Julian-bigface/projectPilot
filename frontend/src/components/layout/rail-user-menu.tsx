@@ -1,4 +1,4 @@
-import { CircleArrowUp, KeyRound, Languages, Loader2, LogOut, Sparkles } from "lucide-react"
+import { CircleArrowUp, KeyRound, Languages, Loader2, LogOut, Monitor, Sparkles } from "lucide-react"
 import { useState } from "react"
 import { Link } from "react-router"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
@@ -9,9 +9,11 @@ import { ThemeCycleButton } from "@/components/common/theme-cycle-button"
 import { Avatar } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { useDesktopSettingsDialog } from "@/context/desktop-settings-dialog"
 import { useGithubSettingsDialog } from "@/context/github-settings-dialog"
 import { useTranslationSettingsDialog } from "@/context/translation-settings-dialog"
 import { canCheckDesktopUpdate, requestDesktopUpdateCheck } from "@/lib/desktop-update"
+import { isDesktopShell } from "@/lib/open-external-url"
 import {
   fetchGithubProfile,
   fetchGithubSettings,
@@ -42,6 +44,7 @@ export function RailUserMenu({ settingsActive = false }: RailUserMenuProps) {
   const queryClient = useQueryClient()
   const { openDialog: openGithubSettings } = useGithubSettingsDialog()
   const { openDialog: openTranslationSettings } = useTranslationSettingsDialog()
+  const { openDialog: openDesktopSettings } = useDesktopSettingsDialog()
   const [open, setOpen] = useState(false)
 
   const settingsQuery = useQuery({
@@ -152,6 +155,20 @@ export function RailUserMenu({ settingsActive = false }: RailUserMenuProps) {
             <Sparkles className="text-muted-foreground size-4 shrink-0" aria-hidden />
             AI 工作室
           </Link>
+
+          {isDesktopShell() && (
+            <button
+              type="button"
+              className={menuItemClass}
+              onClick={() => {
+                setOpen(false)
+                openDesktopSettings()
+              }}
+            >
+              <Monitor className="text-muted-foreground size-4 shrink-0" aria-hidden />
+              桌面偏好
+            </button>
+          )}
 
           {canCheckDesktopUpdate() && (
             <button
