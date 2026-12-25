@@ -25,8 +25,9 @@ export function requestDesktopOpenDiscovery(owner: string, repo: string): void {
   navigateDesktopShell(`${DESKTOP_OPEN_DISCOVERY_PATH}?${params.toString()}`)
 }
 
-export function requestDesktopOpenDailyTrending(): void {
-  navigateDesktopShell(DESKTOP_OPEN_TRENDING_PATH)
+export function requestDesktopOpenDailyTrending(range: "daily" | "weekly" | "monthly" = "daily"): void {
+  const params = new URLSearchParams({ range })
+  navigateDesktopShell(`${DESKTOP_OPEN_TRENDING_PATH}?${params.toString()}`)
 }
 
 export function requestDesktopHideDailyPopup(): void {

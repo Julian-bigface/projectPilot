@@ -551,7 +551,11 @@ pub fn handle_app_navigation(app: &AppHandle, nav_url: &url::Url) -> bool {
         return false;
       }
       OPEN_TRENDING_PATH => {
-        navigate_main(app, "/discovery/trending?range=daily");
+        let mut range = query_param(nav_url, "range").unwrap_or_else(|| "daily".to_string());
+        if range != "daily" && range != "weekly" && range != "monthly" {
+          range = "daily".to_string();
+        }
+        navigate_main(app, &format!("/discovery/trending?range={range}"));
         return false;
       }
       DAILY_POPUP_HIDE_PATH => {

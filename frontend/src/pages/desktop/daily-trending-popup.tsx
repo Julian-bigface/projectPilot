@@ -1,8 +1,15 @@
 import { useQuery } from "@tanstack/react-query"
-import { Loader2, X } from "lucide-react"
+import { ChevronDown, Loader2, X } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 
 import { ProjectRepoAvatar } from "@/components/project/project-repo-avatar"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
   discoveryRankDeltaClassName,
@@ -21,7 +28,12 @@ import {
   translateDescriptionsBatch,
 } from "@/lib/translate-plain-text-batch"
 import { cn } from "@/lib/utils"
-import type { DiscoveryEnrichEntry, DiscoveryRepo } from "@/types/discovery"
+import {
+  TRENDING_RANGES,
+  type DiscoveryEnrichEntry,
+  type DiscoveryRepo,
+  type TrendingRange,
+} from "@/types/discovery"
 
 const DAILY_TRENDING_PAGE_SIZE = 50
 const ENRICH_BATCH_SIZE = 5
@@ -59,14 +71,27 @@ function mergeEnrichedRepo(base: DiscoveryRepo, enriched: DiscoveryRepo): Discov
   }
 }
 
-async function fetchCompleteDailyTrending(): Promise<DiscoveryRepo[]> {
+function parsePopupTrendingRange(value: string): TrendingRange {
+  if (value === "weekly" || value === "monthly") {
+    return value
+  }
+  return "daily"
+}
+
+function popupRangeTitle(range: TrendingRange): string {
+  if (range === "weekly") return "本周趋势"
+  if (range === "monthly") return "本月趋势"
+  return "今日趋势"
+}
+
+async function fetchCompleteTrending(range: TrendingRange): Promise<DiscoveryRepo[]> {
   const items: DiscoveryRepo[] = []
   let page = 1
   let hasMore = true
   while (hasMore && page <= 4) {
     const data = await fetchDiscoveryPage({
       channelId: "trending",
-      range: "daily",
+      range,
       page,
       perPage: DAILY_TRENDING_PAGE_SIZE,
     })
@@ -109,9 +134,10 @@ async function enrichDailyTrending(
 }
 
 export function DailyTrendingPopup() {
+  const [range, setRange] = useState<TrendingRange>("daily")
   const query = useQuery({
-    queryKey: ["discovery", "trending", "daily", "popup", "all"],
-    queryFn: fetchCompleteDailyTrending,
+    queryKey: ["discovery", "trending", range, "popup", "all"],
+    queryFn: () => fetchCompleteTrending(range),
   })
   const [items, setItems] = useState<DiscoveryRepo[]>([])
   const [enriching, setEnriching] = useState(false)
@@ -193,14 +219,41 @@ export function DailyTrendingPopup() {
   return (
     <div className="bg-background text-foreground flex h-svh flex-col overflow-hidden border shadow-lg">
       <header className="border-border flex items-center justify-between gap-2 border-b px-3 py-2">
-        <div>
-          <p className="text-sm font-semibold">今日趋势</p>
-          <p className="text-muted-foreground text-xs">GitHub Daily Trending</p>
+        <div className="flex min-w-0 items-center gap-2">
+          <p className="text-sm font-semibold">{popupRangeTitle(range)}</p>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                className="text-muted-foreground hover:text-foreground inline-flex items-center gap-0.5 text-xs outline-none focus:outline-none focus-visible:outline-none"
+                aria-label="选择趋势时间范围"
+              >
+                {TRENDING_RANGES.find((item) => item.id === range)?.label ?? "今日"}
+                <ChevronDown className="size-3" aria-hidden />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="start"
+              className="min-w-[7rem]"
+              onCloseAutoFocus={(event) => event.preventDefault()}
+            >
+              <DropdownMenuRadioGroup
+                value={range}
+                onValueChange={(value) => setRange(parsePopupTrendingRange(value))}
+              >
+                {TRENDING_RANGES.map((item) => (
+                  <DropdownMenuRadioItem key={item.id} value={item.id}>
+                    {item.label}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
         <button
           type="button"
           className="text-muted-foreground hover:text-foreground rounded-sm p-1"
-          aria-label="关闭今日趋势"
+          aria-label="关闭趋势弹窗"
           onClick={() => requestDesktopHideDailyPopup()}
         >
           <X className="size-4" />
@@ -240,14 +293,14 @@ export function DailyTrendingPopup() {
                 <li key={`${item.full_name}-${item.rank}`}>
                   <button
                     type="button"
-                    className="hover:bg-accent flex w-full items-start gap-2 px-3 py-2.5 text-left"
+                    className="hover:bg-accent flex w-full items-start gap-2 px-3 py-1.5 text-left"
                     onClick={() => {
                       const parts = splitFullName(item.full_name)
                       if (!parts) return
                       requestDesktopOpenDiscovery(parts.owner, parts.repo)
                     }}
                   >
-                    <span className="text-muted-foreground w-5 shrink-0 pt-1 text-xs tabular-nums">
+                    <span className="text-muted-foreground w-5 shrink-0 pt-0.5 text-xs tabular-nums">
                       {item.rank}
                     </span>
                     <ProjectRepoAvatar
@@ -255,32 +308,33 @@ export function DailyTrendingPopup() {
                       displayName={item.name}
                       fullName={item.full_name}
                       size="sm"
-                      className="mt-0.5"
                     />
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-semibold">{item.name}</span>
-                      <span className="text-muted-foreground mt-0.5 block truncate text-[11px]">
+                      <span className="flex min-w-0 items-baseline gap-1.5">
+                        <span className="truncate text-sm font-semibold">{item.name}</span>
+                        {item.delta?.is_new ? (
+                          <span className="shrink-0 text-[11px] text-amber-600 dark:text-amber-400">
+                            新上榜
+                          </span>
+                        ) : rankDelta != null && rankDelta !== 0 ? (
+                          <span
+                            className={cn(
+                              "shrink-0 text-[11px] tabular-nums",
+                              discoveryRankDeltaClassName(rankDelta)
+                            )}
+                          >
+                            {formatDiscoveryRankDelta(rankDelta)}
+                          </span>
+                        ) : null}
+                      </span>
+                      <span className="text-muted-foreground block truncate text-[11px]">
                         {item.full_name}
                       </span>
                       {descriptionPending || (enriching && !displayDescription) ? (
-                        <Skeleton className="mt-1.5 h-8 w-full" aria-label="简介加载中" />
+                        <Skeleton className="mt-1 h-7 w-full" aria-label="简介加载中" />
                       ) : displayDescription ? (
-                        <span className="text-muted-foreground mt-1.5 line-clamp-2 text-xs leading-relaxed">
+                        <span className="text-muted-foreground mt-1 line-clamp-2 text-xs leading-snug">
                           {displayDescription}
-                        </span>
-                      ) : null}
-                      {item.delta?.is_new ? (
-                        <span className="mt-1 inline-block text-[11px] text-amber-600 dark:text-amber-400">
-                          新上榜
-                        </span>
-                      ) : rankDelta != null && rankDelta !== 0 ? (
-                        <span
-                          className={cn(
-                            "mt-1 inline-block text-[11px]",
-                            discoveryRankDeltaClassName(rankDelta)
-                          )}
-                        >
-                          {formatDiscoveryRankDelta(rankDelta)}
                         </span>
                       ) : null}
                     </span>
@@ -296,7 +350,7 @@ export function DailyTrendingPopup() {
         <button
           type="button"
           className="text-primary w-full text-sm font-medium"
-          onClick={() => requestDesktopOpenDailyTrending()}
+          onClick={() => requestDesktopOpenDailyTrending(range)}
         >
           查看全部
         </button>
