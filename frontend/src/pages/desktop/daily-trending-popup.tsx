@@ -1,17 +1,30 @@
 import { useQuery } from "@tanstack/react-query"
-import { Loader2, Star, X } from "lucide-react"
+import { Loader2, X } from "lucide-react"
+import { useEffect, useMemo, useState } from "react"
 
+import { ProjectRepoAvatar } from "@/components/project/project-repo-avatar"
+import { Skeleton } from "@/components/ui/skeleton"
 import {
   discoveryRankDeltaClassName,
   formatDiscoveryRankDelta,
 } from "@/lib/discovery-delta"
-import { fetchDiscoveryPage } from "@/lib/discovery-api"
+import { pickDiscoveryRepoDescription } from "@/lib/discovery-display"
+import { enrichDiscoveryRepos, fetchDiscoveryPage } from "@/lib/discovery-api"
 import {
   requestDesktopHideDailyPopup,
   requestDesktopOpenDailyTrending,
   requestDesktopOpenDiscovery,
 } from "@/lib/desktop-shell"
+import { parseGithubOwner } from "@/lib/project-display"
+import {
+  collectMissingDescriptionSources,
+  translateDescriptionsBatch,
+} from "@/lib/translate-plain-text-batch"
 import { cn } from "@/lib/utils"
+import type { DiscoveryEnrichEntry, DiscoveryRepo } from "@/types/discovery"
+
+const DAILY_TRENDING_PAGE_SIZE = 50
+const ENRICH_BATCH_SIZE = 5
 
 function splitFullName(fullName: string): { owner: string; repo: string } | null {
   const [owner, repo] = fullName.split("/")
@@ -19,17 +32,163 @@ function splitFullName(fullName: string): { owner: string; repo: string } | null
   return { owner, repo }
 }
 
+function toEnrichEntry(repo: DiscoveryRepo): DiscoveryEnrichEntry {
+  return {
+    full_name: repo.full_name,
+    rank: repo.rank,
+    name: repo.name,
+    html_url: repo.html_url,
+    description: repo.description,
+    stars: repo.stars,
+    forks: repo.forks,
+  }
+}
+
+function mergeEnrichedRepo(base: DiscoveryRepo, enriched: DiscoveryRepo): DiscoveryRepo {
+  return {
+    ...base,
+    language: enriched.language ?? base.language,
+    topics: enriched.topics?.length ? enriched.topics : base.topics,
+    stars: base.stars > 0 ? base.stars : enriched.stars,
+    forks: base.forks > 0 ? base.forks : enriched.forks,
+    owner_login: enriched.owner_login ?? base.owner_login,
+    owner_avatar_url: enriched.owner_avatar_url ?? base.owner_avatar_url,
+    pushed_at: enriched.pushed_at ?? base.pushed_at,
+    description: pickDiscoveryRepoDescription(base.description, enriched.description),
+    description_translated: enriched.description_translated ?? base.description_translated,
+  }
+}
+
+async function fetchCompleteDailyTrending(): Promise<DiscoveryRepo[]> {
+  const items: DiscoveryRepo[] = []
+  let page = 1
+  let hasMore = true
+  while (hasMore && page <= 4) {
+    const data = await fetchDiscoveryPage({
+      channelId: "trending",
+      range: "daily",
+      page,
+      perPage: DAILY_TRENDING_PAGE_SIZE,
+    })
+    items.push(...data.items)
+    hasMore = data.has_more
+    page += 1
+  }
+  return items
+}
+
+async function enrichDailyTrending(
+  items: DiscoveryRepo[],
+  onBatch: (merged: DiscoveryRepo[]) => void,
+  isCancelled: () => boolean
+): Promise<void> {
+  const merged = items.map((item) => ({ ...item }))
+  for (let i = 0; i < items.length; i += ENRICH_BATCH_SIZE) {
+    if (isCancelled()) {
+      return
+    }
+    const batch = items.slice(i, i + ENRICH_BATCH_SIZE)
+    try {
+      const result = await enrichDiscoveryRepos(batch.map(toEnrichEntry))
+      if (isCancelled()) {
+        return
+      }
+      const byName = new Map(result.items.map((repo) => [repo.full_name, repo]))
+      for (let index = 0; index < batch.length; index += 1) {
+        const base = batch[index]
+        const enriched = byName.get(base.full_name)
+        if (enriched) {
+          merged[i + index] = mergeEnrichedRepo(base, enriched)
+        }
+      }
+      onBatch(merged.map((item) => ({ ...item })))
+    } catch {
+      // 单批失败时保留 RSS 基础信息，后续批次继续补全。
+    }
+  }
+}
+
 export function DailyTrendingPopup() {
   const query = useQuery({
-    queryKey: ["discovery", "trending", "daily", "popup"],
-    queryFn: () =>
-      fetchDiscoveryPage({
-        channelId: "trending",
-        range: "daily",
-        page: 1,
-        perPage: 10,
-      }),
+    queryKey: ["discovery", "trending", "daily", "popup", "all"],
+    queryFn: fetchCompleteDailyTrending,
   })
+  const [items, setItems] = useState<DiscoveryRepo[]>([])
+  const [enriching, setEnriching] = useState(false)
+  const [translatedBySource, setTranslatedBySource] = useState<Map<string, string>>(new Map())
+  const [translatingSources, setTranslatingSources] = useState<Set<string>>(new Set())
+  const [failedSources, setFailedSources] = useState<Set<string>>(new Set())
+
+  useEffect(() => {
+    const baseItems = query.data ?? []
+    setItems(baseItems)
+    setTranslatedBySource(new Map())
+    setTranslatingSources(new Set())
+    setFailedSources(new Set())
+    if (baseItems.length === 0) {
+      setEnriching(false)
+      return
+    }
+
+    let cancelled = false
+    setEnriching(true)
+    void enrichDailyTrending(
+      baseItems,
+      (merged) => {
+        if (!cancelled) {
+          setItems(merged)
+        }
+      },
+      () => cancelled
+    ).finally(() => {
+      if (!cancelled) {
+        setEnriching(false)
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [query.data])
+
+  const missingSources = useMemo(() => {
+    return collectMissingDescriptionSources(
+      items.map((repo) => pickDiscoveryRepoDescription(repo.description)),
+      (source) =>
+        translatedBySource.has(source) ||
+        items.some(
+          (repo) =>
+            pickDiscoveryRepoDescription(repo.description) === source &&
+            Boolean(repo.description_translated?.trim())
+        ),
+      new Set([...translatingSources, ...failedSources])
+    )
+  }, [failedSources, items, translatedBySource, translatingSources])
+
+  useEffect(() => {
+    if (missingSources.length === 0) {
+      return
+    }
+    const sources = missingSources
+    setTranslatingSources((prev) => new Set([...prev, ...sources]))
+    void translateDescriptionsBatch(sources, {
+      onSourceComplete: (source, translated) => {
+        setTranslatedBySource((prev) => new Map(prev).set(source, translated))
+        setTranslatingSources((prev) => {
+          const next = new Set(prev)
+          next.delete(source)
+          return next
+        })
+      },
+      onSourceFailed: (source) => {
+        setFailedSources((prev) => new Set(prev).add(source))
+        setTranslatingSources((prev) => {
+          const next = new Set(prev)
+          next.delete(source)
+          return next
+        })
+      },
+    })
+  }, [missingSources])
 
   return (
     <div className="bg-background text-foreground flex h-svh flex-col overflow-hidden border shadow-lg">
@@ -60,37 +219,70 @@ export function DailyTrendingPopup() {
           </p>
         ) : (
           <ol className="divide-border divide-y">
-            {(query.data?.items ?? []).map((item) => {
+            {items.map((item) => {
               const rankDelta = item.delta?.rank
+              const owner = parseGithubOwner(item.full_name) ?? item.owner_login
+              const sourceDescription = pickDiscoveryRepoDescription(item.description)
+              const translatedDescription =
+                (sourceDescription && translatedBySource.get(sourceDescription)) ||
+                item.description_translated?.trim() ||
+                null
+              const translationFailed = Boolean(
+                sourceDescription && failedSources.has(sourceDescription)
+              )
+              const displayDescription =
+                translatedDescription || (translationFailed ? sourceDescription : null)
+              const descriptionPending =
+                Boolean(sourceDescription) &&
+                !translatedDescription &&
+                !translationFailed
               return (
-                <li key={item.full_name}>
+                <li key={`${item.full_name}-${item.rank}`}>
                   <button
                     type="button"
-                    className="hover:bg-accent flex w-full items-start gap-2 px-3 py-2 text-left"
+                    className="hover:bg-accent flex w-full items-start gap-2 px-3 py-2.5 text-left"
                     onClick={() => {
                       const parts = splitFullName(item.full_name)
                       if (!parts) return
                       requestDesktopOpenDiscovery(parts.owner, parts.repo)
                     }}
                   >
-                    <span className="text-muted-foreground w-5 shrink-0 pt-0.5 text-xs tabular-nums">
+                    <span className="text-muted-foreground w-5 shrink-0 pt-1 text-xs tabular-nums">
                       {item.rank}
                     </span>
+                    <ProjectRepoAvatar
+                      owner={owner}
+                      displayName={item.name}
+                      fullName={item.full_name}
+                      size="sm"
+                      className="mt-0.5"
+                    />
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-medium">{item.full_name}</span>
-                      <span className="text-muted-foreground mt-0.5 flex items-center gap-2 text-xs">
-                        <span className="inline-flex items-center gap-1">
-                          <Star className="size-3" aria-hidden />
-                          {item.stars.toLocaleString("zh-CN")}
-                        </span>
-                        {item.delta?.is_new ? (
-                          <span className="text-amber-600 dark:text-amber-400">新上榜</span>
-                        ) : rankDelta != null && rankDelta !== 0 ? (
-                          <span className={cn(discoveryRankDeltaClassName(rankDelta))}>
-                            {formatDiscoveryRankDelta(rankDelta)}
-                          </span>
-                        ) : null}
+                      <span className="block truncate text-sm font-semibold">{item.name}</span>
+                      <span className="text-muted-foreground mt-0.5 block truncate text-[11px]">
+                        {item.full_name}
                       </span>
+                      {descriptionPending || (enriching && !displayDescription) ? (
+                        <Skeleton className="mt-1.5 h-8 w-full" aria-label="简介加载中" />
+                      ) : displayDescription ? (
+                        <span className="text-muted-foreground mt-1.5 line-clamp-2 text-xs leading-relaxed">
+                          {displayDescription}
+                        </span>
+                      ) : null}
+                      {item.delta?.is_new ? (
+                        <span className="mt-1 inline-block text-[11px] text-amber-600 dark:text-amber-400">
+                          新上榜
+                        </span>
+                      ) : rankDelta != null && rankDelta !== 0 ? (
+                        <span
+                          className={cn(
+                            "mt-1 inline-block text-[11px]",
+                            discoveryRankDeltaClassName(rankDelta)
+                          )}
+                        >
+                          {formatDiscoveryRankDelta(rankDelta)}
+                        </span>
+                      ) : null}
                     </span>
                   </button>
                 </li>
