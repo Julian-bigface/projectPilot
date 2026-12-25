@@ -1,4 +1,5 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 use std::thread;
 use std::time::Duration;
@@ -7,7 +8,7 @@ use chrono::Local;
 use tauri::{
   menu::{Menu, MenuItem},
   tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-  AppHandle, LogicalPosition, Manager, Monitor, PhysicalPosition, WebviewUrl,
+  AppHandle, LogicalPosition, Manager, Monitor, PhysicalPosition, Position, Rect, Size, WebviewUrl,
   WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 use tauri::webview::NewWindowResponse;
@@ -23,16 +24,32 @@ pub const AUTOSTART_DISABLE_PATH: &str = "/__desktop/autostart/disable";
 pub const OPEN_DISCOVERY_PATH: &str = "/__desktop/open-discovery";
 pub const OPEN_TRENDING_PATH: &str = "/__desktop/open-trending";
 pub const DAILY_POPUP_HIDE_PATH: &str = "/__desktop/daily-popup/hide";
+pub const DAILY_POPUP_PIN_PATH: &str = "/__desktop/daily-popup/pin";
+pub const DAILY_POPUP_UNPIN_PATH: &str = "/__desktop/daily-popup/unpin";
+pub const DAILY_POPUP_DRAG_PATH: &str = "/__desktop/daily-popup/drag";
 
+const TRAY_ID: &str = "project-pilot";
 const DAILY_WINDOW_LABEL: &str = "daily-trending";
 const DAILY_POPUP_WIDTH: f64 = 380.0;
 const DAILY_POPUP_HEIGHT: f64 = 520.0;
 const DAILY_POPUP_MARGIN: i32 = 12;
 const SCHEDULER_INTERVAL: Duration = Duration::from_secs(30);
+const HOVER_SHOW_DELAY: Duration = Duration::from_millis(400);
+const HOVER_HIDE_GRACE_MS: u64 = 450;
+const HOVER_HIT_PAD: f64 = 28.0;
+const HOVER_TRAY_PAD: f64 = 8.0;
+const HOVER_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 static PENDING_AUTO_SHOW: AtomicBool = AtomicBool::new(false);
 static POPUP_IGNORE_BLUR_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
 static POPUP_HAS_BEEN_FOCUSED: AtomicBool = AtomicBool::new(false);
+static HOVER_PREVIEW: AtomicBool = AtomicBool::new(false);
+static HOVER_POLLER_RUNNING: AtomicBool = AtomicBool::new(false);
+static POPUP_PINNED: AtomicBool = AtomicBool::new(false);
+static POPUP_DRAGGING: AtomicBool = AtomicBool::new(false);
+static POPUP_USER_PLACED: AtomicBool = AtomicBool::new(false);
+static HOVER_SUPPRESSED: AtomicBool = AtomicBool::new(false);
+static TRAY_BOUNDS: Mutex<Option<(f64, f64, f64, f64)>> = Mutex::new(None);
 
 fn now_ms() -> u64 {
   SystemTime::now()
@@ -140,7 +157,18 @@ fn attach_popup_window_events(window: &WebviewWindow) {
     WindowEvent::Focused(true) => {
       POPUP_HAS_BEEN_FOCUSED.store(true, Ordering::SeqCst);
     }
+    WindowEvent::Moved(_) => {
+      if POPUP_DRAGGING.load(Ordering::SeqCst) {
+        POPUP_USER_PLACED.store(true, Ordering::SeqCst);
+      }
+    }
     WindowEvent::Focused(false) => {
+      if POPUP_PINNED.load(Ordering::SeqCst)
+        || POPUP_DRAGGING.load(Ordering::SeqCst)
+        || HOVER_PREVIEW.load(Ordering::SeqCst)
+      {
+        return;
+      }
       if !POPUP_HAS_BEEN_FOCUSED.load(Ordering::SeqCst) {
         return;
       }
@@ -156,9 +184,12 @@ fn attach_popup_window_events(window: &WebviewWindow) {
             if now_ms() < POPUP_IGNORE_BLUR_UNTIL_MS.load(Ordering::SeqCst) {
               return;
             }
+            if POPUP_PINNED.load(Ordering::SeqCst) || POPUP_DRAGGING.load(Ordering::SeqCst) {
+              return;
+            }
             if let Some(window) = handle.get_webview_window(DAILY_WINDOW_LABEL) {
               if !window.is_focused().unwrap_or(false) {
-                let _ = window.hide();
+                hide_daily_popup(&handle);
               }
             }
           }
@@ -170,9 +201,235 @@ fn attach_popup_window_events(window: &WebviewWindow) {
 }
 
 pub fn hide_daily_popup(app: &AppHandle) {
+  HOVER_PREVIEW.store(false, Ordering::SeqCst);
+  POPUP_DRAGGING.store(false, Ordering::SeqCst);
+  POPUP_USER_PLACED.store(false, Ordering::SeqCst);
   if let Some(window) = app.get_webview_window(DAILY_WINDOW_LABEL) {
     let _ = window.hide();
   }
+}
+
+fn suppress_hover_until_leave() {
+  HOVER_SUPPRESSED.store(true, Ordering::SeqCst);
+}
+
+fn popup_should_stay_open() -> bool {
+  POPUP_PINNED.load(Ordering::SeqCst) || POPUP_DRAGGING.load(Ordering::SeqCst)
+}
+
+#[cfg(windows)]
+fn left_mouse_down() -> bool {
+  #[link(name = "user32")]
+  extern "system" {
+    fn GetAsyncKeyState(v_key: i32) -> i16;
+  }
+  unsafe { GetAsyncKeyState(0x01) < 0 }
+}
+
+#[cfg(not(windows))]
+fn left_mouse_down() -> bool {
+  false
+}
+
+fn set_popup_pinned(pinned: bool) {
+  POPUP_PINNED.store(pinned, Ordering::SeqCst);
+  if pinned {
+    HOVER_PREVIEW.store(false, Ordering::SeqCst);
+  }
+}
+
+fn start_popup_drag(app: &AppHandle) {
+  let Some(window) = app.get_webview_window(DAILY_WINDOW_LABEL) else {
+    return;
+  };
+  POPUP_DRAGGING.store(true, Ordering::SeqCst);
+  POPUP_IGNORE_BLUR_UNTIL_MS.store(now_ms() + 2000, Ordering::SeqCst);
+  if let Err(err) = window.start_dragging() {
+    POPUP_DRAGGING.store(false, Ordering::SeqCst);
+    log_desktop(&format!("daily popup drag failed: {err}"));
+  }
+}
+
+fn rect_bounds(rect: &Rect) -> (f64, f64, f64, f64) {
+  let (x, y) = match rect.position {
+    Position::Physical(position) => (position.x as f64, position.y as f64),
+    Position::Logical(position) => (position.x, position.y),
+  };
+  let (width, height) = match rect.size {
+    Size::Physical(size) => (size.width as f64, size.height as f64),
+    Size::Logical(size) => (size.width, size.height),
+  };
+  (x, y, width, height)
+}
+
+fn point_in_bounds(x: f64, y: f64, bounds: (f64, f64, f64, f64), pad: f64) -> bool {
+  let (left, top, width, height) = bounds;
+  x >= left - pad && x <= left + width + pad && y >= top - pad && y <= top + height + pad
+}
+
+fn remember_tray_bounds(rect: &Rect) {
+  if let Ok(mut bounds) = TRAY_BOUNDS.lock() {
+    *bounds = Some(rect_bounds(rect));
+  }
+}
+
+fn cursor_over_tray(app: &AppHandle) -> bool {
+  let Ok(cursor) = app.cursor_position() else {
+    return false;
+  };
+  let Ok(bounds) = TRAY_BOUNDS.lock() else {
+    return false;
+  };
+  bounds
+    .map(|value| point_in_bounds(cursor.x, cursor.y, value, HOVER_TRAY_PAD))
+    .unwrap_or(false)
+}
+
+fn cursor_over_popup(app: &AppHandle) -> bool {
+  let Some(window) = app.get_webview_window(DAILY_WINDOW_LABEL) else {
+    return false;
+  };
+  if !window.is_visible().unwrap_or(false) {
+    return false;
+  }
+  let Ok(cursor) = app.cursor_position() else {
+    return false;
+  };
+  let Ok(position) = window.outer_position() else {
+    return false;
+  };
+  let Ok(size) = window.outer_size() else {
+    return false;
+  };
+  point_in_bounds(
+    cursor.x,
+    cursor.y,
+    (
+      position.x as f64,
+      position.y as f64,
+      size.width as f64,
+      size.height as f64,
+    ),
+    HOVER_HIT_PAD,
+  )
+}
+
+fn popup_is_visible(app: &AppHandle) -> bool {
+  app
+    .get_webview_window(DAILY_WINDOW_LABEL)
+    .and_then(|window| window.is_visible().ok())
+    .unwrap_or(false)
+}
+
+fn show_daily_popup_from_hover(app: &AppHandle) {
+  if popup_is_visible(app) {
+    return;
+  }
+  match ensure_daily_popup(app) {
+    Ok(window) => {
+      position_daily_popup(app, &window);
+      if !POPUP_PINNED.load(Ordering::SeqCst) {
+        HOVER_PREVIEW.store(true, Ordering::SeqCst);
+      }
+      POPUP_HAS_BEEN_FOCUSED.store(false, Ordering::SeqCst);
+      POPUP_IGNORE_BLUR_UNTIL_MS.store(now_ms() + 1200, Ordering::SeqCst);
+      let _ = window.show();
+    }
+    Err(err) => log_desktop(&format!("daily popup create failed: {err}")),
+  }
+}
+
+fn spawn_hover_poller(app: AppHandle) {
+  if HOVER_POLLER_RUNNING.swap(true, Ordering::SeqCst) {
+    return;
+  }
+  thread::spawn(move || {
+    let mut hover_since_ms: Option<u64> = None;
+    let mut away_since_ms: Option<u64> = None;
+    loop {
+      thread::sleep(HOVER_POLL_INTERVAL);
+      if POPUP_DRAGGING.load(Ordering::SeqCst) && !left_mouse_down() {
+        POPUP_DRAGGING.store(false, Ordering::SeqCst);
+      }
+      let live_bounds = app
+        .tray_by_id(TRAY_ID)
+        .and_then(|tray| tray.rect().ok().flatten())
+        .map(|rect| rect_bounds(&rect));
+      let handle = app.clone();
+      let (tx, rx) = std::sync::mpsc::channel();
+      if app
+        .run_on_main_thread(move || {
+          if let Some(bounds) = live_bounds {
+            if let Ok(mut stored) = TRAY_BOUNDS.lock() {
+              *stored = Some(bounds);
+            }
+          } else if let Ok(mut stored) = TRAY_BOUNDS.lock() {
+            *stored = None;
+          }
+          let over_tray = live_bounds
+            .and_then(|bounds| {
+              handle
+                .cursor_position()
+                .ok()
+                .map(|cursor| point_in_bounds(cursor.x, cursor.y, bounds, HOVER_TRAY_PAD))
+            })
+            .unwrap_or(false);
+          let over_popup = cursor_over_popup(&handle);
+          let visible = popup_is_visible(&handle);
+          let _ = tx.send((over_tray, over_popup, visible));
+        })
+        .is_err()
+      {
+        break;
+      }
+      let Ok((over_tray, over_popup, visible)) = rx.recv_timeout(Duration::from_millis(500)) else {
+        continue;
+      };
+      if over_tray {
+        away_since_ms = None;
+        if HOVER_SUPPRESSED.load(Ordering::SeqCst) {
+          hover_since_ms = None;
+          continue;
+        }
+        let started = *hover_since_ms.get_or_insert_with(now_ms);
+        if !visible && now_ms().saturating_sub(started) >= HOVER_SHOW_DELAY.as_millis() as u64 {
+          let handle = app.clone();
+          let _ = app.run_on_main_thread(move || {
+            if HOVER_SUPPRESSED.load(Ordering::SeqCst) {
+              return;
+            }
+            show_daily_popup_from_hover(&handle);
+          });
+        }
+        continue;
+      }
+      HOVER_SUPPRESSED.store(false, Ordering::SeqCst);
+      hover_since_ms = None;
+      if !visible
+        || popup_should_stay_open()
+        || !HOVER_PREVIEW.load(Ordering::SeqCst)
+        || over_popup
+      {
+        away_since_ms = None;
+        continue;
+      }
+      let started = *away_since_ms.get_or_insert_with(now_ms);
+      if now_ms().saturating_sub(started) >= HOVER_HIDE_GRACE_MS {
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+          if popup_should_stay_open() || !HOVER_PREVIEW.load(Ordering::SeqCst) {
+            return;
+          }
+          if cursor_over_tray(&handle) || cursor_over_popup(&handle) {
+            return;
+          }
+          hide_daily_popup(&handle);
+        });
+        away_since_ms = None;
+      }
+    }
+    HOVER_POLLER_RUNNING.store(false, Ordering::SeqCst);
+  });
 }
 
 fn work_area_bottom_right(monitor: &Monitor) -> (i32, i32) {
@@ -187,6 +444,9 @@ fn work_area_bottom_right(monitor: &Monitor) -> (i32, i32) {
 }
 
 fn position_daily_popup(app: &AppHandle, window: &WebviewWindow) {
+  if POPUP_USER_PLACED.load(Ordering::SeqCst) {
+    return;
+  }
   let monitor = window
     .current_monitor()
     .ok()
@@ -214,7 +474,7 @@ fn ensure_daily_popup(app: &AppHandle) -> Result<WebviewWindow, String> {
     .skip_taskbar(true)
     .resizable(false)
     .visible(false)
-    .focused(true)
+    .focused(false)
     .on_navigation({
       let app_handle = app_handle.clone();
       move |nav_url| handle_app_navigation(&app_handle, nav_url)
@@ -238,12 +498,14 @@ fn ensure_daily_popup(app: &AppHandle) -> Result<WebviewWindow, String> {
 }
 
 pub fn show_daily_popup(app: &AppHandle) {
+  HOVER_PREVIEW.store(false, Ordering::SeqCst);
   match ensure_daily_popup(app) {
     Ok(window) => {
       position_daily_popup(app, &window);
       POPUP_HAS_BEEN_FOCUSED.store(false, Ordering::SeqCst);
       POPUP_IGNORE_BLUR_UNTIL_MS.store(now_ms() + 1200, Ordering::SeqCst);
       let _ = window.show();
+      let _ = window.set_focus();
     }
     Err(err) => log_desktop(&format!("daily popup create failed: {err}")),
   }
@@ -498,30 +760,53 @@ pub fn setup_tray(app: &tauri::App) -> Result<(), String> {
     .default_window_icon()
     .cloned()
     .ok_or_else(|| "missing default window icon for tray".to_string())?;
-  let tray = TrayIconBuilder::new()
+  let tray = TrayIconBuilder::with_id(TRAY_ID)
     .icon(icon)
     .menu(&menu)
     .show_menu_on_left_click(false)
-    .tooltip("Project Pilot")
+    .tooltip("悬停查看今日趋势")
     .on_menu_event(|app, event| match event.id.as_ref() {
       "tray-show" => show_main_window(app),
       "tray-trending" => show_daily_popup(app),
       "tray-quit" => app.exit(0),
       _ => {}
     })
-    .on_tray_icon_event(|tray, event| {
-      if let TrayIconEvent::Click {
+    .on_tray_icon_event(|_tray, event| match event {
+      TrayIconEvent::Enter { rect, .. }
+      | TrayIconEvent::Move { rect, .. }
+      | TrayIconEvent::Leave { rect, .. } => {
+        remember_tray_bounds(&rect);
+      }
+      TrayIconEvent::Click {
         button: MouseButton::Left,
         button_state: MouseButtonState::Up,
         ..
-      } = event
-      {
-        show_main_window(tray.app_handle());
+      } => {
+        suppress_hover_until_leave();
+        if HOVER_PREVIEW.load(Ordering::SeqCst) && !POPUP_PINNED.load(Ordering::SeqCst) {
+          hide_daily_popup(_tray.app_handle());
+        }
+        show_main_window(_tray.app_handle());
       }
+      TrayIconEvent::Click {
+        button: MouseButton::Right,
+        button_state: MouseButtonState::Down,
+        ..
+      } => {
+        suppress_hover_until_leave();
+        if HOVER_PREVIEW.load(Ordering::SeqCst) && !POPUP_PINNED.load(Ordering::SeqCst) {
+          hide_daily_popup(_tray.app_handle());
+        }
+      }
+      _ => {}
     })
     .build(app)
     .map_err(|e| e.to_string())?;
   app.manage(TrayKeepAlive(tray));
+  if let Err(err) = ensure_daily_popup(app.handle()) {
+    log_desktop(&format!("daily popup precreate failed: {err}"));
+  }
+  spawn_hover_poller(app.handle().clone());
   Ok(())
 }
 
@@ -559,7 +844,20 @@ pub fn handle_app_navigation(app: &AppHandle, nav_url: &url::Url) -> bool {
         return false;
       }
       DAILY_POPUP_HIDE_PATH => {
+        set_popup_pinned(false);
         hide_daily_popup(app);
+        return false;
+      }
+      DAILY_POPUP_PIN_PATH => {
+        set_popup_pinned(true);
+        return false;
+      }
+      DAILY_POPUP_UNPIN_PATH => {
+        set_popup_pinned(false);
+        return false;
+      }
+      DAILY_POPUP_DRAG_PATH => {
+        start_popup_drag(app);
         return false;
       }
       _ => return true,

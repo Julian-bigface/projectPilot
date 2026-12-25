@@ -3,14 +3,19 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   DESKTOP_AUTOSTART_DISABLE_PATH,
   DESKTOP_AUTOSTART_ENABLE_PATH,
+  DESKTOP_DAILY_POPUP_DRAG_PATH,
   DESKTOP_DAILY_POPUP_HIDE_PATH,
+  DESKTOP_DAILY_POPUP_PIN_PATH,
+  DESKTOP_DAILY_POPUP_UNPIN_PATH,
   DESKTOP_OPEN_DISCOVERY_PATH,
   DESKTOP_OPEN_TRENDING_PATH,
   isDailyTrendingPopupView,
   requestDesktopAutostart,
+  requestDesktopDragDailyPopup,
   requestDesktopHideDailyPopup,
   requestDesktopOpenDailyTrending,
   requestDesktopOpenDiscovery,
+  requestDesktopPinDailyPopup,
 } from "./desktop-shell"
 
 describe("isDailyTrendingPopupView", () => {
@@ -41,6 +46,12 @@ describe("desktop shell navigation", () => {
     expect(location.href).toBe(`${DESKTOP_OPEN_TRENDING_PATH}?range=weekly`)
     requestDesktopHideDailyPopup()
     expect(location.href).toBe(DESKTOP_DAILY_POPUP_HIDE_PATH)
+    requestDesktopPinDailyPopup(true)
+    expect(location.href).toBe(DESKTOP_DAILY_POPUP_PIN_PATH)
+    requestDesktopPinDailyPopup(false)
+    expect(location.href).toBe(DESKTOP_DAILY_POPUP_UNPIN_PATH)
+    requestDesktopDragDailyPopup()
+    expect(location.href).toBe(DESKTOP_DAILY_POPUP_DRAG_PATH)
   })
 
   it("does nothing in a normal browser", () => {
@@ -50,6 +61,8 @@ describe("desktop shell navigation", () => {
     requestDesktopOpenDiscovery("acme", "demo")
     requestDesktopOpenDailyTrending()
     requestDesktopHideDailyPopup()
+    requestDesktopPinDailyPopup(true)
+    requestDesktopDragDailyPopup()
     expect(location.href).toBe("http://localhost:5273/")
   })
 })

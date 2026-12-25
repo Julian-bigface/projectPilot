@@ -6,6 +6,9 @@ export const DESKTOP_AUTOSTART_DISABLE_PATH = "/__desktop/autostart/disable"
 export const DESKTOP_OPEN_DISCOVERY_PATH = "/__desktop/open-discovery"
 export const DESKTOP_OPEN_TRENDING_PATH = "/__desktop/open-trending"
 export const DESKTOP_DAILY_POPUP_HIDE_PATH = "/__desktop/daily-popup/hide"
+export const DESKTOP_DAILY_POPUP_PIN_PATH = "/__desktop/daily-popup/pin"
+export const DESKTOP_DAILY_POPUP_UNPIN_PATH = "/__desktop/daily-popup/unpin"
+export const DESKTOP_DAILY_POPUP_DRAG_PATH = "/__desktop/daily-popup/drag"
 
 export function isDailyTrendingPopupView(search = window.location.search): boolean {
   return new URLSearchParams(search).get("view") === "daily-trending"
@@ -32,4 +35,12 @@ export function requestDesktopOpenDailyTrending(range: "daily" | "weekly" | "mon
 
 export function requestDesktopHideDailyPopup(): void {
   navigateDesktopShell(DESKTOP_DAILY_POPUP_HIDE_PATH)
+}
+
+export function requestDesktopPinDailyPopup(pinned: boolean): void {
+  navigateDesktopShell(pinned ? DESKTOP_DAILY_POPUP_PIN_PATH : DESKTOP_DAILY_POPUP_UNPIN_PATH)
+}
+
+export function requestDesktopDragDailyPopup(): void {
+  navigateDesktopShell(DESKTOP_DAILY_POPUP_DRAG_PATH)
 }

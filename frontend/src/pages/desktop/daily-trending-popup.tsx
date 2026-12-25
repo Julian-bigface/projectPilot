@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query"
-import { ChevronDown, Loader2, X } from "lucide-react"
+import { ChevronDown, Loader2, Pin, X } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 
 import { ProjectRepoAvatar } from "@/components/project/project-repo-avatar"
@@ -18,9 +18,11 @@ import {
 import { pickDiscoveryRepoDescription } from "@/lib/discovery-display"
 import { enrichDiscoveryRepos, fetchDiscoveryPage } from "@/lib/discovery-api"
 import {
+  requestDesktopDragDailyPopup,
   requestDesktopHideDailyPopup,
   requestDesktopOpenDailyTrending,
   requestDesktopOpenDiscovery,
+  requestDesktopPinDailyPopup,
 } from "@/lib/desktop-shell"
 import { parseGithubOwner } from "@/lib/project-display"
 import {
@@ -135,6 +137,7 @@ async function enrichDailyTrending(
 
 export function DailyTrendingPopup() {
   const [range, setRange] = useState<TrendingRange>("daily")
+  const [pinned, setPinned] = useState(false)
   const query = useQuery({
     queryKey: ["discovery", "trending", range, "popup", "all"],
     queryFn: () => fetchCompleteTrending(range),
@@ -218,7 +221,14 @@ export function DailyTrendingPopup() {
 
   return (
     <div className="bg-background text-foreground flex h-svh flex-col overflow-hidden border shadow-lg">
-      <header className="border-border flex items-center justify-between gap-2 border-b px-3 py-2">
+      <header
+        className="border-border flex cursor-move items-center justify-between gap-2 border-b px-3 py-2"
+        onPointerDown={(event) => {
+          if (event.button !== 0) return
+          if ((event.target as HTMLElement).closest("button")) return
+          requestDesktopDragDailyPopup()
+        }}
+      >
         <div className="flex min-w-0 items-center gap-2">
           <p className="text-sm font-semibold">{popupRangeTitle(range)}</p>
           <DropdownMenu>
@@ -250,14 +260,37 @@ export function DailyTrendingPopup() {
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
-        <button
-          type="button"
-          className="text-muted-foreground hover:text-foreground rounded-sm p-1"
-          aria-label="关闭趋势弹窗"
-          onClick={() => requestDesktopHideDailyPopup()}
-        >
-          <X className="size-4" />
-        </button>
+        <div className="flex items-center">
+          <button
+            type="button"
+            className={cn(
+              "rounded-sm p-1",
+              pinned
+                ? "text-foreground"
+                : "text-muted-foreground hover:text-foreground"
+            )}
+            aria-label={pinned ? "取消钉住趋势弹窗" : "钉住趋势弹窗"}
+            aria-pressed={pinned}
+            onClick={() => {
+              const next = !pinned
+              setPinned(next)
+              requestDesktopPinDailyPopup(next)
+            }}
+          >
+            <Pin className={cn("size-4", pinned && "fill-current")} />
+          </button>
+          <button
+            type="button"
+            className="text-muted-foreground hover:text-foreground rounded-sm p-1"
+            aria-label="关闭趋势弹窗"
+            onClick={() => {
+              setPinned(false)
+              requestDesktopHideDailyPopup()
+            }}
+          >
+            <X className="size-4" />
+          </button>
+        </div>
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
