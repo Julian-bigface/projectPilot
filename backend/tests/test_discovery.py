@@ -3,6 +3,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
+import httpx
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import text
@@ -336,6 +337,63 @@ async def test_trending_api_returns_rss_without_enrich(
     assert len(data["items"]) == 2
     assert data["items"][0]["full_name"] == "foo/bar"
     assert data["items"][0]["language"] is None
+
+
+@pytest.mark.asyncio
+async def test_trending_connect_error_returns_502_without_cache(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def fake_fetch(_time_range: str) -> str:
+        raise httpx.ConnectError("proxy tls failed")
+
+    monkeypatch.setattr(
+        "app.domains.discovery.services.trending.fetch_trending_rss_xml",
+        fake_fetch,
+    )
+
+    res = await client.get("/discovery/trending?range=weekly&fresh=true")
+    assert res.status_code == 502
+    assert "无法连接趋势 RSS" in res.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_trending_connect_error_falls_back_to_stale_cache(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def ok_fetch(_time_range: str) -> str:
+        return SAMPLE_RSS
+
+    monkeypatch.setattr(
+        "app.domains.discovery.services.trending.fetch_trending_rss_xml",
+        ok_fetch,
+    )
+    first = await client.get("/discovery/trending?range=weekly")
+    assert first.status_code == 200
+
+    async with _session() as db:
+        await db.execute(
+            text("UPDATE discovery_feed_cache SET cached_at = :at WHERE cache_key = :key"),
+            {
+                "at": (datetime.now(UTC) - timedelta(hours=3)).isoformat(),
+                "key": "trending:weekly",
+            },
+        )
+        await db.commit()
+
+    async def fail_fetch(_time_range: str) -> str:
+        raise httpx.ConnectError("")
+
+    monkeypatch.setattr(
+        "app.domains.discovery.services.trending.fetch_trending_rss_xml",
+        fail_fetch,
+    )
+    stale = await client.get("/discovery/trending?range=weekly")
+    assert stale.status_code == 200
+    assert stale.json()["items"][0]["full_name"] == "foo/bar"
+
+    fresh = await client.get("/discovery/trending?range=weekly&fresh=true")
+    assert fresh.status_code == 502
+    assert "ConnectError" in fresh.json()["detail"]
 
 
 @pytest.mark.asyncio

@@ -10,6 +10,7 @@ from app.domains.discovery.exceptions import UpstreamError
 from app.domains.discovery.queries.cache import (
     TRENDING_FEED_TTL,
     get_feed_cache,
+    get_feed_cache_entry,
     set_feed_cache,
     trending_feed_cache_key,
 )
@@ -28,13 +29,25 @@ from app.domains.discovery.services.history import record_trending_history
 from app.domains.discovery.services.snapshot import load_feed_snapshot, rotate_feed_snapshot
 
 
+def _upstream_detail(prefix: str, err: BaseException) -> str:
+    message = str(err).strip()
+    if message:
+        return f"{prefix}：{message}"
+    return f"{prefix}（{err.__class__.__name__}）"
+
+
 async def fetch_trending_rss_xml(time_range: TrendingRange) -> str:
     url = trending_rss_url(time_range)
-    async with httpx.AsyncClient(timeout=30.0) as client:
-        response = await client.get(
-            url,
-            headers={"Accept": "application/rss+xml, application/xml, text/xml"},
-        )
+    headers = {"Accept": "application/rss+xml, application/xml, text/xml"}
+    for attempt in range(2):
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                response = await client.get(url, headers=headers)
+            break
+        except httpx.RequestError:
+            if attempt == 0:
+                continue
+            raise
     if response.status_code != 200:
         raise httpx.HTTPStatusError(
             f"RSS fetch failed: HTTP {response.status_code}",
@@ -56,9 +69,18 @@ async def load_trending_feed(
         if cached is not None:
             return cached
 
+    try:
+        xml_text = await fetch_trending_rss_xml(time_range)
+        all_items = parse_trending_rss_xml(xml_text)
+    except (httpx.HTTPError, ET.ParseError):
+        # 普通打开时网络抖动：有过期缓存就先用旧榜，避免整页 500。
+        if not fresh:
+            stale = await get_feed_cache_entry(db, cache_key)
+            if stale is not None and stale[0]:
+                return stale[0]
+        raise
+
     await rotate_feed_snapshot(db, cache_key)
-    xml_text = await fetch_trending_rss_xml(time_range)
-    all_items = parse_trending_rss_xml(xml_text)
     await set_feed_cache(db, cache_key, all_items)
     await record_trending_history(db, time_range, all_items)
     return all_items
@@ -76,9 +98,11 @@ async def fetch_trending_page(
     try:
         all_items = await load_trending_feed(db, time_range, fresh=fresh)
     except httpx.HTTPStatusError as err:
-        raise UpstreamError(f"无法拉取趋势 RSS：{err}") from err
+        raise UpstreamError(_upstream_detail("无法拉取趋势 RSS", err)) from err
+    except httpx.RequestError as err:
+        raise UpstreamError(_upstream_detail("无法连接趋势 RSS", err)) from err
     except ET.ParseError as err:
-        raise UpstreamError(f"趋势 RSS 解析失败：{err}") from err
+        raise UpstreamError(_upstream_detail("趋势 RSS 解析失败", err)) from err
 
     total = len(all_items)
     start = (page - 1) * per_page
