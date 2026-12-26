@@ -1,15 +1,8 @@
 import { useQuery } from "@tanstack/react-query"
 import { ChevronDown, Loader2, Pin, X } from "lucide-react"
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 
 import { ProjectRepoAvatar } from "@/components/project/project-repo-avatar"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
   discoveryRankDeltaClassName,
@@ -135,8 +128,14 @@ async function enrichDailyTrending(
   }
 }
 
+function isPopupInteractiveTarget(target: EventTarget | null): boolean {
+  return target instanceof HTMLElement && Boolean(target.closest("button, [data-popup-interactive]"))
+}
+
 export function DailyTrendingPopup() {
   const [range, setRange] = useState<TrendingRange>("daily")
+  const [rangeOpen, setRangeOpen] = useState(false)
+  const rangeMenuRef = useRef<HTMLDivElement>(null)
   const [pinned, setPinned] = useState(false)
   const query = useQuery({
     queryKey: ["discovery", "trending", range, "popup", "all"],
@@ -219,48 +218,71 @@ export function DailyTrendingPopup() {
     })
   }, [missingSources])
 
+  useEffect(() => {
+    if (!rangeOpen) return
+    const onPointerDown = (event: PointerEvent) => {
+      if (rangeMenuRef.current?.contains(event.target as Node)) return
+      setRangeOpen(false)
+    }
+    window.addEventListener("pointerdown", onPointerDown)
+    return () => window.removeEventListener("pointerdown", onPointerDown)
+  }, [rangeOpen])
+
   return (
     <div className="bg-background text-foreground flex h-svh flex-col overflow-hidden border shadow-lg">
       <header
-        className="border-border flex cursor-move items-center justify-between gap-2 border-b px-3 py-2"
+        className="border-border relative z-20 flex cursor-move items-center justify-between gap-2 overflow-visible border-b px-3 py-2"
         onPointerDown={(event) => {
           if (event.button !== 0) return
-          if ((event.target as HTMLElement).closest("button")) return
+          if (isPopupInteractiveTarget(event.target)) return
           requestDesktopDragDailyPopup()
         }}
       >
         <div className="flex min-w-0 items-center gap-2">
           <p className="text-sm font-semibold">{popupRangeTitle(range)}</p>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button
-                type="button"
-                className="text-muted-foreground hover:text-foreground inline-flex items-center gap-0.5 text-xs outline-none focus:outline-none focus-visible:outline-none"
-                aria-label="选择趋势时间范围"
-              >
-                {TRENDING_RANGES.find((item) => item.id === range)?.label ?? "今日"}
-                <ChevronDown className="size-3" aria-hidden />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
-              align="start"
-              className="min-w-[7rem]"
-              onCloseAutoFocus={(event) => event.preventDefault()}
+          <div ref={rangeMenuRef} className="relative" data-popup-interactive="">
+            <button
+              type="button"
+              className="text-muted-foreground hover:text-foreground inline-flex items-center gap-0.5 text-xs outline-none focus:outline-none focus-visible:outline-none"
+              aria-label="选择趋势时间范围"
+              aria-expanded={rangeOpen}
+              aria-haspopup="listbox"
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={() => setRangeOpen((open) => !open)}
             >
-              <DropdownMenuRadioGroup
-                value={range}
-                onValueChange={(value) => setRange(parsePopupTrendingRange(value))}
+              {TRENDING_RANGES.find((item) => item.id === range)?.label ?? "今日"}
+              <ChevronDown className="size-3" aria-hidden />
+            </button>
+            {rangeOpen ? (
+              <div
+                role="listbox"
+                aria-label="趋势时间范围"
+                className="bg-popover text-popover-foreground absolute top-full left-0 z-30 mt-1 min-w-[7rem] rounded-md border p-1 shadow-md"
               >
                 {TRENDING_RANGES.map((item) => (
-                  <DropdownMenuRadioItem key={item.id} value={item.id}>
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="option"
+                    aria-selected={item.id === range}
+                    className={cn(
+                      "hover:bg-accent flex w-full items-center rounded-sm px-2 py-1.5 text-left text-sm",
+                      item.id === range && "bg-accent"
+                    )}
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onClick={() => {
+                      setRange(parsePopupTrendingRange(item.id))
+                      setRangeOpen(false)
+                    }}
+                  >
                     {item.label}
-                  </DropdownMenuRadioItem>
+                  </button>
                 ))}
-              </DropdownMenuRadioGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
+              </div>
+            ) : null}
+          </div>
         </div>
-        <div className="flex items-center">
+        <div className="flex items-center" data-popup-interactive="">
           <button
             type="button"
             className={cn(
@@ -271,6 +293,7 @@ export function DailyTrendingPopup() {
             )}
             aria-label={pinned ? "取消钉住趋势弹窗" : "钉住趋势弹窗"}
             aria-pressed={pinned}
+            onPointerDown={(event) => event.stopPropagation()}
             onClick={() => {
               const next = !pinned
               setPinned(next)
@@ -283,6 +306,7 @@ export function DailyTrendingPopup() {
             type="button"
             className="text-muted-foreground hover:text-foreground rounded-sm p-1"
             aria-label="关闭趋势弹窗"
+            onPointerDown={(event) => event.stopPropagation()}
             onClick={() => {
               setPinned(false)
               requestDesktopHideDailyPopup()
