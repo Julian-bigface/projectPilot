@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Dispatc
 import { Group, Panel, Separator, usePanelRef, type PanelImperativeHandle } from "react-resizable-panels"
 import { Outlet, useLocation } from "react-router"
 
+import { CollapsibleSidebar } from "@/components/layout/collapsible-sidebar"
 import { FunctionRail } from "@/components/layout/function-rail"
 import { LibraryFeatureAside } from "@/components/layout/library-feature-aside"
 import { LibraryDndProvider } from "@/components/layout/library-dnd-context"
@@ -10,7 +11,6 @@ import { LibraryHeaderSearch } from "@/components/library/library-header-search"
 import { LibraryPanelChrome } from "@/components/layout/library-panel-chrome"
 import { ProjectDetailPanelChrome } from "@/components/layout/project-detail-panel-chrome"
 import { LibraryProjectsLayoutToggle } from "@/components/layout/library-projects-layout-toggle"
-import { LibrarySidebarCollapseHandle } from "@/components/layout/library-sidebar-collapse-handle"
 import { ProjectLibraryRouteShell } from "@/components/layout/project-library-route-shell"
 import { LibrarySidebar } from "@/components/layout/library-sidebar"
 import { ContentFactoryPanelChrome } from "@/components/content-factory/content-factory-panel-chrome"
@@ -24,6 +24,14 @@ import { LibraryProjectPreviewProvider, useLibraryProjectPreview } from "@/conte
 import { useLibrarySelection } from "@/context/library-selection"
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import {
+  CONTENT_FACTORY_SIDEBAR_WIDTH_KEY,
+  DISCOVERY_SIDEBAR_WIDTH_KEY,
+  LIBRARY_SIDEBAR_WIDTH_KEY,
+  clampSidebarWidth,
+  readSidebarWidth,
+  writeSidebarWidth,
+} from "@/lib/sidebar-width"
 import { cn } from "@/lib/utils"
 
 const FEATURE_DRAWER_OPEN_KEY = "projectPilot.featureDrawerOpen"
@@ -270,6 +278,15 @@ function AppLayoutInner() {
   const [contentFactorySidebarOpen, setContentFactorySidebarOpen] = useState(
     readContentFactorySidebarOpenFromStorage
   )
+  const [librarySidebarWidth, setLibrarySidebarWidth] = useState(() =>
+    readSidebarWidth(LIBRARY_SIDEBAR_WIDTH_KEY)
+  )
+  const [discoverySidebarWidth, setDiscoverySidebarWidth] = useState(() =>
+    readSidebarWidth(DISCOVERY_SIDEBAR_WIDTH_KEY)
+  )
+  const [contentFactorySidebarWidth, setContentFactorySidebarWidth] = useState(() =>
+    readSidebarWidth(CONTENT_FACTORY_SIDEBAR_WIDTH_KEY)
+  )
   const didApplyInitialCollapse = useRef(false)
 
   const toggleLibrarySidebar = useCallback(() => {
@@ -364,6 +381,28 @@ function AppLayoutInner() {
       /* ignore */
     }
   }, [contentFactorySidebarOpen])
+
+  useEffect(() => {
+    writeSidebarWidth(LIBRARY_SIDEBAR_WIDTH_KEY, librarySidebarWidth)
+  }, [librarySidebarWidth])
+
+  useEffect(() => {
+    writeSidebarWidth(DISCOVERY_SIDEBAR_WIDTH_KEY, discoverySidebarWidth)
+  }, [discoverySidebarWidth])
+
+  useEffect(() => {
+    writeSidebarWidth(CONTENT_FACTORY_SIDEBAR_WIDTH_KEY, contentFactorySidebarWidth)
+  }, [contentFactorySidebarWidth])
+
+  useEffect(() => {
+    const onResize = () => {
+      setLibrarySidebarWidth((width) => clampSidebarWidth(width))
+      setDiscoverySidebarWidth((width) => clampSidebarWidth(width))
+      setContentFactorySidebarWidth((width) => clampSidebarWidth(width))
+    }
+    window.addEventListener("resize", onResize)
+    return () => window.removeEventListener("resize", onResize)
+  }, [])
 
   useEffect(() => {
     if (!insideDiscovery) {
@@ -496,27 +535,14 @@ function AppLayoutInner() {
       {insideContentFactory ? (
         <ProjectLibraryRouteShell>
           <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-            <div className="relative flex h-full min-h-0 shrink-0 overflow-visible">
-              <aside
-                className={cn(
-                  "border-border bg-muted/15 flex flex-col overflow-hidden border-r transition-[width] duration-200 ease-out",
-                  contentFactorySidebarOpen ? "w-72" : "w-0 border-r-0"
-                )}
-              >
-                <div
-                  className={cn(
-                    "flex h-full w-72 min-w-72 flex-col",
-                    !contentFactorySidebarOpen && "invisible"
-                  )}
-                >
-                  <ContentFactorySidebar />
-                </div>
-              </aside>
-              <LibrarySidebarCollapseHandle
-                open={contentFactorySidebarOpen}
-                onOpenChange={setContentFactorySidebarOpen}
-              />
-            </div>
+            <CollapsibleSidebar
+              open={contentFactorySidebarOpen}
+              width={contentFactorySidebarWidth}
+              onOpenChange={setContentFactorySidebarOpen}
+              onWidthChange={setContentFactorySidebarWidth}
+            >
+              <ContentFactorySidebar />
+            </CollapsibleSidebar>
             {mainContent}
           </div>
         </ProjectLibraryRouteShell>
@@ -526,27 +552,14 @@ function AppLayoutInner() {
         <ProjectLibraryRouteShell>
           <LibraryDndProvider>
             <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-              <div className="relative flex h-full min-h-0 shrink-0 overflow-visible">
-                <aside
-                  className={cn(
-                    "border-border bg-muted/15 flex flex-col overflow-hidden border-r transition-[width] duration-200 ease-out",
-                    librarySidebarOpen ? "w-72" : "w-0 border-r-0"
-                  )}
-                >
-                  <div
-                    className={cn(
-                      "flex h-full w-72 min-w-72 flex-col",
-                      !librarySidebarOpen && "invisible"
-                    )}
-                  >
-                    <LibrarySidebar />
-                  </div>
-                </aside>
-                <LibrarySidebarCollapseHandle
-                  open={librarySidebarOpen}
-                  onOpenChange={setLibrarySidebarOpen}
-                />
-              </div>
+              <CollapsibleSidebar
+                open={librarySidebarOpen}
+                width={librarySidebarWidth}
+                onOpenChange={setLibrarySidebarOpen}
+                onWidthChange={setLibrarySidebarWidth}
+              >
+                <LibrarySidebar />
+              </CollapsibleSidebar>
               {mainContent}
             </div>
           </LibraryDndProvider>
@@ -554,27 +567,14 @@ function AppLayoutInner() {
       ) : insideDiscovery ? (
         <DiscoveryHeaderProvider>
           <div className="flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
-            <div className="relative flex h-full min-h-0 shrink-0 overflow-visible">
-              <aside
-                className={cn(
-                  "border-border bg-muted/15 flex flex-col overflow-hidden border-r transition-[width] duration-200 ease-out",
-                  discoverySidebarOpen ? "w-72" : "w-0 border-r-0"
-                )}
-              >
-                <div
-                  className={cn(
-                    "flex h-full w-72 min-w-72 flex-col",
-                    !discoverySidebarOpen && "invisible"
-                  )}
-                >
-                  <DiscoverySidebar />
-                </div>
-              </aside>
-              <LibrarySidebarCollapseHandle
-                open={discoverySidebarOpen}
-                onOpenChange={setDiscoverySidebarOpen}
-              />
-            </div>
+            <CollapsibleSidebar
+              open={discoverySidebarOpen}
+              width={discoverySidebarWidth}
+              onOpenChange={setDiscoverySidebarOpen}
+              onWidthChange={setDiscoverySidebarWidth}
+            >
+              <DiscoverySidebar />
+            </CollapsibleSidebar>
             {mainContent}
           </div>
         </DiscoveryHeaderProvider>
