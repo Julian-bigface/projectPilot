@@ -9,6 +9,10 @@ export const DESKTOP_DAILY_POPUP_HIDE_PATH = "/__desktop/daily-popup/hide"
 export const DESKTOP_DAILY_POPUP_PIN_PATH = "/__desktop/daily-popup/pin"
 export const DESKTOP_DAILY_POPUP_UNPIN_PATH = "/__desktop/daily-popup/unpin"
 export const DESKTOP_DAILY_POPUP_DRAG_PATH = "/__desktop/daily-popup/drag"
+export const DESKTOP_CLOSE_TRAY_PATH = "/__desktop/close/tray"
+export const DESKTOP_CLOSE_QUIT_PATH = "/__desktop/close/quit"
+export const DESKTOP_CLOSE_CANCEL_PATH = "/__desktop/close/cancel"
+export const DESKTOP_CLOSE_PROMPT_EVENT = "project-pilot:close-prompt"
 
 export function isDailyTrendingPopupView(search = window.location.search): boolean {
   return new URLSearchParams(search).get("view") === "daily-trending"
@@ -43,4 +47,16 @@ export function requestDesktopPinDailyPopup(pinned: boolean): void {
 
 export function requestDesktopDragDailyPopup(): void {
   navigateDesktopShell(DESKTOP_DAILY_POPUP_DRAG_PATH)
+}
+
+export function requestDesktopCloseToTray(): void {
+  navigateDesktopShell(DESKTOP_CLOSE_TRAY_PATH)
+}
+
+export function requestDesktopCloseQuit(): void {
+  navigateDesktopShell(DESKTOP_CLOSE_QUIT_PATH)
+}
+
+export function requestDesktopCloseCancel(): void {
+  navigateDesktopShell(DESKTOP_CLOSE_CANCEL_PATH)
 }

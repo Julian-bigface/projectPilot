@@ -7,10 +7,16 @@ import {
   DESKTOP_DAILY_POPUP_HIDE_PATH,
   DESKTOP_DAILY_POPUP_PIN_PATH,
   DESKTOP_DAILY_POPUP_UNPIN_PATH,
+  DESKTOP_CLOSE_CANCEL_PATH,
+  DESKTOP_CLOSE_QUIT_PATH,
+  DESKTOP_CLOSE_TRAY_PATH,
   DESKTOP_OPEN_DISCOVERY_PATH,
   DESKTOP_OPEN_TRENDING_PATH,
   isDailyTrendingPopupView,
   requestDesktopAutostart,
+  requestDesktopCloseCancel,
+  requestDesktopCloseQuit,
+  requestDesktopCloseToTray,
   requestDesktopDragDailyPopup,
   requestDesktopHideDailyPopup,
   requestDesktopOpenDailyTrending,
@@ -52,6 +58,12 @@ describe("desktop shell navigation", () => {
     expect(location.href).toBe(DESKTOP_DAILY_POPUP_UNPIN_PATH)
     requestDesktopDragDailyPopup()
     expect(location.href).toBe(DESKTOP_DAILY_POPUP_DRAG_PATH)
+    requestDesktopCloseToTray()
+    expect(location.href).toBe(DESKTOP_CLOSE_TRAY_PATH)
+    requestDesktopCloseQuit()
+    expect(location.href).toBe(DESKTOP_CLOSE_QUIT_PATH)
+    requestDesktopCloseCancel()
+    expect(location.href).toBe(DESKTOP_CLOSE_CANCEL_PATH)
   })
 
   it("does nothing in a normal browser", () => {
@@ -63,6 +75,9 @@ describe("desktop shell navigation", () => {
     requestDesktopHideDailyPopup()
     requestDesktopPinDailyPopup(true)
     requestDesktopDragDailyPopup()
+    requestDesktopCloseToTray()
+    requestDesktopCloseQuit()
+    requestDesktopCloseCancel()
     expect(location.href).toBe("http://localhost:5273/")
   })
 })

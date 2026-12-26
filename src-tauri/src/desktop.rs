@@ -27,6 +27,9 @@ pub const DAILY_POPUP_HIDE_PATH: &str = "/__desktop/daily-popup/hide";
 pub const DAILY_POPUP_PIN_PATH: &str = "/__desktop/daily-popup/pin";
 pub const DAILY_POPUP_UNPIN_PATH: &str = "/__desktop/daily-popup/unpin";
 pub const DAILY_POPUP_DRAG_PATH: &str = "/__desktop/daily-popup/drag";
+pub const CLOSE_TRAY_PATH: &str = "/__desktop/close/tray";
+pub const CLOSE_QUIT_PATH: &str = "/__desktop/close/quit";
+pub const CLOSE_CANCEL_PATH: &str = "/__desktop/close/cancel";
 
 const TRAY_ID: &str = "project-pilot";
 const DAILY_WINDOW_LABEL: &str = "daily-trending";
@@ -108,11 +111,11 @@ pub fn hide_main_to_tray(app: &AppHandle) {
   maybe_flush_pending_popup(app);
 }
 
-fn prompt_main_close(app: &AppHandle) {
-  if CLOSE_PROMPT_OPEN.swap(true, Ordering::SeqCst) {
-    return;
-  }
-  show_main_window(app);
+fn finish_close_prompt() {
+  CLOSE_PROMPT_OPEN.store(false, Ordering::SeqCst);
+}
+
+fn prompt_main_close_fallback(app: &AppHandle) {
   let mut dialog = rfd::MessageDialog::new()
     .set_title("关闭 Project Pilot")
     .set_description("关闭窗口后要如何处理？缩小到托盘后，程序会继续在后台运行。")
@@ -126,7 +129,7 @@ fn prompt_main_close(app: &AppHandle) {
     dialog = dialog.set_parent(&window);
   }
   let result = dialog.show();
-  CLOSE_PROMPT_OPEN.store(false, Ordering::SeqCst);
+  finish_close_prompt();
   match result {
     rfd::MessageDialogResult::Custom(label) if label == CLOSE_TO_TRAY_LABEL => {
       hide_main_to_tray(app);
@@ -137,6 +140,23 @@ fn prompt_main_close(app: &AppHandle) {
     rfd::MessageDialogResult::Yes => hide_main_to_tray(app),
     rfd::MessageDialogResult::No => app.exit(0),
     _ => {}
+  }
+}
+
+fn prompt_main_close(app: &AppHandle) {
+  if CLOSE_PROMPT_OPEN.swap(true, Ordering::SeqCst) {
+    return;
+  }
+  show_main_window(app);
+  let shown = app.get_webview_window("main").and_then(|window| {
+    window
+      .eval(
+        "window.__PROJECT_PILOT_CLOSE_PROMPT__=true;window.dispatchEvent(new CustomEvent('project-pilot:close-prompt'));",
+      )
+      .ok()
+  });
+  if shown.is_none() {
+    prompt_main_close_fallback(app);
   }
 }
 
@@ -1149,6 +1169,20 @@ pub fn handle_app_navigation(app: &AppHandle, nav_url: &url::Url) -> bool {
       }
       DAILY_POPUP_DRAG_PATH => {
         start_popup_drag(app);
+        return false;
+      }
+      CLOSE_TRAY_PATH => {
+        finish_close_prompt();
+        hide_main_to_tray(app);
+        return false;
+      }
+      CLOSE_QUIT_PATH => {
+        finish_close_prompt();
+        app.exit(0);
+        return false;
+      }
+      CLOSE_CANCEL_PATH => {
+        finish_close_prompt();
         return false;
       }
       _ => return true,

@@ -8,6 +8,7 @@ import { LibraryBrowseFiltersProvider } from "@/context/library-browse-filters"
 import { LibraryFeatureDrawerProvider } from "@/context/library-feature-drawer"
 import { LibraryProjectsLayoutProvider } from "@/context/library-projects-layout"
 import { LibrarySelectionProvider } from "@/context/library-selection"
+import { ClosePromptDialog } from "@/components/desktop/close-prompt-dialog"
 import { AppLayout } from "@/components/layout/app-layout"
 import { SettingsLayout } from "@/components/layout/settings-layout"
 import { BOARD_NAV_ENABLED } from "@/config/feature-flags"
@@ -72,6 +73,7 @@ export default function App() {
                 <GithubSettingsDialogProvider>
                 <TranslationSettingsDialogProvider>
                 <DesktopSettingsDialogProvider>
+                <ClosePromptDialog />
                 <WelcomeGate>
                 <Routes>
                   <Route path="/settings/*" element={<SettingsLayout />} />
