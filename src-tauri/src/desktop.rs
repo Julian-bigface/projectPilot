@@ -50,6 +50,11 @@ static POPUP_DRAGGING: AtomicBool = AtomicBool::new(false);
 static POPUP_USER_PLACED: AtomicBool = AtomicBool::new(false);
 static HOVER_SUPPRESSED: AtomicBool = AtomicBool::new(false);
 static TRAY_BOUNDS: Mutex<Option<(f64, f64, f64, f64)>> = Mutex::new(None);
+static CLOSE_PROMPT_OPEN: AtomicBool = AtomicBool::new(false);
+
+const CLOSE_TO_TRAY_LABEL: &str = "缩小到托盘";
+const CLOSE_QUIT_LABEL: &str = "退出";
+const CLOSE_CANCEL_LABEL: &str = "取消";
 
 fn now_ms() -> u64 {
   SystemTime::now()
@@ -95,31 +100,44 @@ pub fn show_main_window(app: &AppHandle) {
   }
 }
 
-fn tray_hint_path() -> std::path::PathBuf {
-  app_data_root().join("config").join("tray_hint_shown")
-}
-
-fn maybe_notify_tray_resident() {
-  let path = tray_hint_path();
-  if path.exists() {
-    return;
-  }
-  let _ = std::fs::create_dir_all(app_data_root().join("config"));
-  let _ = std::fs::write(&path, b"1");
-  let _ = rfd::MessageDialog::new()
-    .set_title("Project Pilot")
-    .set_description("Project Pilot 仍在系统托盘运行。点击托盘图标可重新打开，退出请使用托盘菜单。")
-    .set_level(rfd::MessageLevel::Info)
-    .show();
-}
-
 pub fn hide_main_to_tray(app: &AppHandle) {
   if let Some(window) = app.get_webview_window("main") {
     let _ = window.unminimize();
     let _ = window.hide();
   }
-  maybe_notify_tray_resident();
   maybe_flush_pending_popup(app);
+}
+
+fn prompt_main_close(app: &AppHandle) {
+  if CLOSE_PROMPT_OPEN.swap(true, Ordering::SeqCst) {
+    return;
+  }
+  show_main_window(app);
+  let mut dialog = rfd::MessageDialog::new()
+    .set_title("关闭 Project Pilot")
+    .set_description("关闭窗口后要如何处理？缩小到托盘后，程序会继续在后台运行。")
+    .set_level(rfd::MessageLevel::Info)
+    .set_buttons(rfd::MessageButtons::YesNoCancelCustom(
+      CLOSE_TO_TRAY_LABEL.to_string(),
+      CLOSE_QUIT_LABEL.to_string(),
+      CLOSE_CANCEL_LABEL.to_string(),
+    ));
+  if let Some(window) = app.get_webview_window("main") {
+    dialog = dialog.set_parent(&window);
+  }
+  let result = dialog.show();
+  CLOSE_PROMPT_OPEN.store(false, Ordering::SeqCst);
+  match result {
+    rfd::MessageDialogResult::Custom(label) if label == CLOSE_TO_TRAY_LABEL => {
+      hide_main_to_tray(app);
+    }
+    rfd::MessageDialogResult::Custom(label) if label == CLOSE_QUIT_LABEL => {
+      app.exit(0);
+    }
+    rfd::MessageDialogResult::Yes => hide_main_to_tray(app),
+    rfd::MessageDialogResult::No => app.exit(0),
+    _ => {}
+  }
 }
 
 fn main_window_in_use(app: &AppHandle) -> bool {
@@ -134,14 +152,7 @@ pub fn attach_main_window_events(window: &WebviewWindow) {
   window.on_window_event(move |event| match event {
     WindowEvent::CloseRequested { api, .. } => {
       api.prevent_close();
-      hide_main_to_tray(&app);
-    }
-    WindowEvent::Resized(_) => {
-      if let Some(main) = app.get_webview_window("main") {
-        if main.is_minimized().unwrap_or(false) {
-          hide_main_to_tray(&app);
-        }
-      }
+      prompt_main_close(&app);
     }
     _ => {}
   });
@@ -473,6 +484,7 @@ fn ensure_daily_popup(app: &AppHandle) -> Result<WebviewWindow, String> {
     .always_on_top(true)
     .skip_taskbar(true)
     .resizable(false)
+    .zoom_hotkeys_enabled(true)
     .visible(false)
     .focused(false)
     .on_navigation({

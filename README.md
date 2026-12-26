@@ -76,7 +76,8 @@ Tauri 桌面应用 · FastAPI + SQLite · React + Refine + shadcn/ui · AI Agent
 
 🖥️ **桌面常驻**
 
-- 关闭或最小化后缩到系统托盘，程序与本地服务继续运行
+- 最小化收到任务栏；关闭窗口时确认是缩小到系统托盘还是退出。缩到托盘后程序与本地服务继续运行
+- 桌面窗口用 WebView 加载界面，可用 Ctrl + 滚轮或 Ctrl + / - 缩放页面
 - 鼠标悬停托盘图标会预览趋势弹窗，移到弹窗上可继续查看，离开后收起；弹窗可拖动，钉住后离开也不会关闭。左键打开主窗口，右键菜单可打开主窗口、今日趋势或退出
 - 开机自启可在账户菜单「桌面偏好」中开关，默认关闭；开启后登录 Windows 时静默进入托盘
 - 每天默认 09:00 在屏幕右下角弹出今日趋势榜，时间可改，当天只自动弹出一次
@@ -113,7 +114,7 @@ Tauri 桌面应用 · FastAPI + SQLite · React + Refine + shadcn/ui · AI Agent
 
 下载 `ProjectPilot_<版本>_x64-setup.exe` 安装即可，无需 Python / Node.js。数据保存在 `%LOCALAPPDATA%\ProjectPilot\`（数据库、日志、缓存），卸载重装不丢失。
 
-应用启动后会自动检查新版本，也可以在左下角头像菜单点 **检查更新**；确认后自动下载、安装并重启。关闭窗口会缩到系统托盘，真正退出请用托盘菜单里的 **退出**。桌面偏好（开机自启、每日趋势弹窗）在同一菜单中。
+应用启动后会自动检查新版本，也可以在左下角头像菜单点 **检查更新**；确认后自动下载、安装并重启。最小化会收到任务栏；关闭窗口时会询问缩小到系统托盘还是退出。桌面偏好（开机自启、每日趋势弹窗）在同一菜单中。界面可用 Ctrl + 滚轮缩放。
 
 ### 开发者：从源码运行
 
@@ -127,7 +128,7 @@ cd project-pilot
 cd backend; python -m pip install -e ".[dev]"; copy .env.example .env; cd ..
 cd frontend; npm install; cd ..
 
-# 桌面开发（推荐）：同时启动 FastAPI(:8000) + Vite(:5273) + Tauri 窗口。关闭窗口会进托盘，退出托盘后脚本才会停掉后端
+# 桌面开发（推荐）：同时启动 FastAPI(:8000) + Vite(:5273) + Tauri 窗口。关闭窗口时可缩小到托盘或退出；选择退出后脚本才会停掉后端
 powershell -ExecutionPolicy Bypass -File scripts/dev-desktop.ps1
 ```
 

@@ -285,6 +285,7 @@ pub fn run() {
           .title("Project Pilot")
           .inner_size(1280.0, 800.0)
           .center()
+          .zoom_hotkeys_enabled(true)
           .visible(!desktop::launched_hidden())
           .on_navigation({
             let app_handle = app_handle.clone();

@@ -1,5 +1,5 @@
 ﻿# One-command desktop development: FastAPI (uvicorn --reload, :8000) + `tauri dev` (Vite :5273 in a WebView).
-# Closing the Tauri window hides it to the tray; quit from the tray menu to stop the backend.
+# Minimize goes to the taskbar. Closing asks whether to hide to the tray or quit; quit stops the backend.
 $ErrorActionPreference = "Stop"
 
 $Root = Split-Path -Parent $PSScriptRoot

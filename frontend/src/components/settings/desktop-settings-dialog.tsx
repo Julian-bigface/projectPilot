@@ -68,7 +68,7 @@ export function DesktopSettingsDialog({ open, onOpenChange }: DesktopSettingsDia
         <DialogHeader>
           <DialogTitle>桌面偏好</DialogTitle>
           <DialogDescription>
-            关闭或最小化后程序会留在系统托盘。开机自启默认关闭，开启后登录 Windows 时静默进入托盘。
+            最小化会收到任务栏。关闭窗口时可选择缩小到托盘或退出。开机自启默认关闭，开启后登录 Windows 时静默进入托盘。界面可用 Ctrl + 滚轮缩放。
           </DialogDescription>
         </DialogHeader>
 
