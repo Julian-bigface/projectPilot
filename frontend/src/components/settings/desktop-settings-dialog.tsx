@@ -102,7 +102,7 @@ export function DesktopSettingsDialog({ open, onOpenChange }: DesktopSettingsDia
               <span>
                 <span className="font-medium">每日趋势弹窗</span>
                 <span className="text-muted-foreground mt-0.5 block text-xs">
-                  每天在设定时间于屏幕右下角弹出今日趋势榜。
+                  每天在设定时间于托盘图标上方弹出今日趋势榜。
                 </span>
               </span>
             </label>

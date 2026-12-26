@@ -242,6 +242,125 @@ fn left_mouse_down() -> bool {
   false
 }
 
+#[derive(Clone, Copy, Debug)]
+struct PhysRect {
+  left: i32,
+  top: i32,
+  right: i32,
+  bottom: i32,
+}
+
+impl PhysRect {
+  fn from_xywh(x: i32, y: i32, w: i32, h: i32) -> Self {
+    Self {
+      left: x,
+      top: y,
+      right: x + w,
+      bottom: y + h,
+    }
+  }
+
+  fn overlaps(self, other: Self) -> bool {
+    self.left < other.right
+      && self.right > other.left
+      && self.top < other.bottom
+      && self.bottom > other.top
+  }
+}
+
+#[cfg(windows)]
+fn visible_window_rects_by_class(class_name: &str) -> Vec<PhysRect> {
+  use std::os::windows::ffi::OsStrExt;
+
+  #[repr(C)]
+  struct WinRect {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+  }
+
+  #[link(name = "user32")]
+  extern "system" {
+    fn FindWindowExW(
+      parent: isize,
+      after: isize,
+      class_name: *const u16,
+      window_name: *const u16,
+    ) -> isize;
+    fn IsWindowVisible(hwnd: isize) -> i32;
+    fn GetWindowRect(hwnd: isize, rect: *mut WinRect) -> i32;
+  }
+
+  let class: Vec<u16> = std::ffi::OsStr::new(class_name)
+    .encode_wide()
+    .chain(std::iter::once(0))
+    .collect();
+  let mut out = Vec::new();
+  let mut after = 0isize;
+  loop {
+    let hwnd = unsafe { FindWindowExW(0, after, class.as_ptr(), std::ptr::null()) };
+    if hwnd == 0 {
+      break;
+    }
+    after = hwnd;
+    if unsafe { IsWindowVisible(hwnd) } == 0 {
+      continue;
+    }
+    let mut rect = WinRect {
+      left: 0,
+      top: 0,
+      right: 0,
+      bottom: 0,
+    };
+    if unsafe { GetWindowRect(hwnd, &mut rect) } == 0 {
+      continue;
+    }
+    let width = rect.right - rect.left;
+    let height = rect.bottom - rect.top;
+    if width > 0 && height > 0 {
+      out.push(PhysRect {
+        left: rect.left,
+        top: rect.top,
+        right: rect.right,
+        bottom: rect.bottom,
+      });
+    }
+  }
+  out
+}
+
+struct TrayChrome {
+  taskbars: Vec<PhysRect>,
+  #[allow(dead_code)]
+  overflows: Vec<PhysRect>,
+}
+
+fn tray_chrome() -> TrayChrome {
+  #[cfg(windows)]
+  {
+    let mut taskbars = Vec::new();
+    let mut overflows = Vec::new();
+    for class_name in ["Shell_TrayWnd", "Shell_SecondaryTrayWnd"] {
+      taskbars.extend(visible_window_rects_by_class(class_name));
+    }
+    for class_name in [
+      "NotifyIconOverflowWindow",
+      "TopLevelWindowForOverflowXamlIsland",
+    ] {
+      overflows.extend(visible_window_rects_by_class(class_name));
+    }
+    return TrayChrome { taskbars, overflows };
+  }
+  #[cfg(not(windows))]
+  {
+    TrayChrome {
+      taskbars: Vec::new(),
+      overflows: Vec::new(),
+    }
+  }
+}
+
 fn set_popup_pinned(pinned: bool) {
   POPUP_PINNED.store(pinned, Ordering::SeqCst);
   if pinned {
@@ -338,13 +457,15 @@ fn show_daily_popup_from_hover(app: &AppHandle) {
   }
   match ensure_daily_popup(app) {
     Ok(window) => {
-      position_daily_popup(app, &window);
+      position_daily_popup_window(app, &window);
       if !POPUP_PINNED.load(Ordering::SeqCst) {
         HOVER_PREVIEW.store(true, Ordering::SeqCst);
       }
       POPUP_HAS_BEEN_FOCUSED.store(false, Ordering::SeqCst);
       POPUP_IGNORE_BLUR_UNTIL_MS.store(now_ms() + 1200, Ordering::SeqCst);
       let _ = window.show();
+      position_daily_popup_window(app, &window);
+      raise_popup_above_tray(&window);
     }
     Err(err) => log_desktop(&format!("daily popup create failed: {err}")),
   }
@@ -387,6 +508,13 @@ fn spawn_hover_poller(app: AppHandle) {
             .unwrap_or(false);
           let over_popup = cursor_over_popup(&handle);
           let visible = popup_is_visible(&handle);
+          if visible {
+            if !POPUP_USER_PLACED.load(Ordering::SeqCst) {
+              position_daily_popup(&handle);
+            } else if let Some(window) = handle.get_webview_window(DAILY_WINDOW_LABEL) {
+              raise_popup_above_tray(&window);
+            }
+          }
           let _ = tx.send((over_tray, over_popup, visible));
         })
         .is_err()
@@ -443,32 +571,181 @@ fn spawn_hover_poller(app: AppHandle) {
   });
 }
 
-fn work_area_bottom_right(monitor: &Monitor) -> (i32, i32) {
-  let scale = monitor.scale_factor();
-  let popup_w = (DAILY_POPUP_WIDTH * scale).round() as i32;
-  let popup_h = (DAILY_POPUP_HEIGHT * scale).round() as i32;
-  let margin = ((DAILY_POPUP_MARGIN as f64) * scale).round() as i32;
-  let work = monitor.work_area();
-  let x = work.position.x + work.size.width as i32 - popup_w - margin;
-  let y = work.position.y + work.size.height as i32 - popup_h - margin;
+fn current_tray_bounds() -> Option<(f64, f64, f64, f64)> {
+  TRAY_BOUNDS.lock().ok().and_then(|bounds| *bounds)
+}
+
+fn clamp_i32(value: i32, min: i32, max: i32) -> i32 {
+  if max < min {
+    min
+  } else {
+    value.clamp(min, max)
+  }
+}
+
+fn popup_size_physical(window: &WebviewWindow, scale: f64) -> (i32, i32) {
+  if let Ok(size) = window.outer_size() {
+    if size.width > 0 && size.height > 0 {
+      return (size.width as i32, size.height as i32);
+    }
+  }
+  (
+    (DAILY_POPUP_WIDTH * scale).round() as i32,
+    (DAILY_POPUP_HEIGHT * scale).round() as i32,
+  )
+}
+
+#[cfg(windows)]
+fn raise_popup_above_tray(window: &WebviewWindow) {
+  let Ok(hwnd) = window.hwnd() else {
+    return;
+  };
+  #[link(name = "user32")]
+  extern "system" {
+    fn SetWindowPos(
+      hwnd: isize,
+      insert_after: isize,
+      x: i32,
+      y: i32,
+      cx: i32,
+      cy: i32,
+      flags: u32,
+    ) -> i32;
+  }
+  const HWND_TOPMOST: isize = -1;
+  const SWP_NOSIZE: u32 = 0x0001;
+  const SWP_NOMOVE: u32 = 0x0002;
+  const SWP_NOACTIVATE: u32 = 0x0010;
+  unsafe {
+    SetWindowPos(
+      hwnd.0 as isize,
+      HWND_TOPMOST,
+      0,
+      0,
+      0,
+      0,
+      SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+    );
+  }
+}
+
+#[cfg(not(windows))]
+fn raise_popup_above_tray(_window: &WebviewWindow) {}
+
+fn fallback_anchor_top(work: PhysRect, taskbars: &[PhysRect]) -> i32 {
+  taskbars
+    .iter()
+    .filter(|bar| bar.bottom > bar.top && bar.top >= work.top)
+    .map(|bar| bar.top)
+    .min()
+    .unwrap_or(work.bottom)
+}
+
+fn tray_anchor_y(
+  work: PhysRect,
+  tray: Option<(f64, f64, f64, f64)>,
+  taskbars: &[PhysRect],
+  popup_h: i32,
+  gap: i32,
+) -> i32 {
+  let anchor_top = tray
+    .and_then(|(_, tray_y, _, tray_h)| {
+      if tray_h > 0.0 {
+        Some(tray_y.round() as i32)
+      } else {
+        None
+      }
+    })
+    .unwrap_or_else(|| fallback_anchor_top(work, taskbars));
+  anchor_top - popup_h - gap
+}
+
+fn place_popup_avoiding_tray(
+  work: PhysRect,
+  tray: Option<(f64, f64, f64, f64)>,
+  chrome: &TrayChrome,
+  popup_w: i32,
+  popup_h: i32,
+  gap: i32,
+) -> (i32, i32) {
+  let min_x = work.left + gap;
+  let min_y = work.top + gap;
+  let max_x = work.right - popup_w - gap;
+
+  let tray_cx = tray.map(|(tray_x, _tray_y, tray_w, _tray_h)| {
+    tray_x.round() as i32 + (tray_w.round() as i32) / 2
+  });
+  let mut x = tray_cx
+    .map(|cx| cx - popup_w / 2)
+    .unwrap_or(work.right - popup_w - gap);
+  // 用图标实时矩形计算：水平居中，底边停在图标顶上方。
+  let mut y = tray_anchor_y(work, tray, &chrome.taskbars, popup_h, gap);
+
+  x = clamp_i32(x, min_x, max_x);
+  if y < min_y {
+    y = min_y;
+  }
+
   (x, y)
 }
 
-fn position_daily_popup(app: &AppHandle, window: &WebviewWindow) {
+fn popup_position_near_tray(
+  monitor: &Monitor,
+  tray: Option<(f64, f64, f64, f64)>,
+  popup_w: i32,
+  popup_h: i32,
+) -> (i32, i32) {
+  let scale = monitor.scale_factor();
+  let gap = ((DAILY_POPUP_MARGIN as f64) * scale).round() as i32;
+  let work = monitor.work_area();
+  let work_rect = PhysRect {
+    left: work.position.x,
+    top: work.position.y,
+    right: work.position.x + work.size.width as i32,
+    bottom: work.position.y + work.size.height as i32,
+  };
+  place_popup_avoiding_tray(work_rect, tray, &tray_chrome(), popup_w, popup_h, gap)
+}
+
+fn position_daily_popup(app: &AppHandle) {
+  let Some(window) = app.get_webview_window(DAILY_WINDOW_LABEL) else {
+    return;
+  };
+  position_daily_popup_window(app, &window);
+}
+
+fn position_daily_popup_window(app: &AppHandle, window: &WebviewWindow) {
   if POPUP_USER_PLACED.load(Ordering::SeqCst) {
     return;
   }
-  let monitor = window
+  let fallback_monitor = window
     .current_monitor()
     .ok()
     .flatten()
     .or_else(|| app.primary_monitor().ok().flatten());
+  let tray = current_tray_bounds();
+  let monitor = tray
+    .and_then(|(x, y, w, h)| {
+      app
+        .monitor_from_point(x + w / 2.0, y + h / 2.0)
+        .ok()
+        .flatten()
+    })
+    .or(fallback_monitor);
   if let Some(monitor) = monitor {
-    let (x, y) = work_area_bottom_right(&monitor);
-    let _ = window.set_position(PhysicalPosition::new(x, y));
+    let (popup_w, popup_h) = popup_size_physical(window, monitor.scale_factor());
+    let (x, y) = popup_position_near_tray(&monitor, tray, popup_w, popup_h);
+    let already_there = window
+      .outer_position()
+      .map(|current| current.x == x && current.y == y)
+      .unwrap_or(false);
+    if !already_there {
+      let _ = window.set_position(PhysicalPosition::new(x, y));
+    }
   } else {
     let _ = window.set_position(LogicalPosition::new(40.0, 40.0));
   }
+  raise_popup_above_tray(window);
 }
 
 fn ensure_daily_popup(app: &AppHandle) -> Result<WebviewWindow, String> {
@@ -513,10 +790,12 @@ pub fn show_daily_popup(app: &AppHandle) {
   HOVER_PREVIEW.store(false, Ordering::SeqCst);
   match ensure_daily_popup(app) {
     Ok(window) => {
-      position_daily_popup(app, &window);
+      position_daily_popup_window(app, &window);
       POPUP_HAS_BEEN_FOCUSED.store(false, Ordering::SeqCst);
       POPUP_IGNORE_BLUR_UNTIL_MS.store(now_ms() + 1200, Ordering::SeqCst);
       let _ = window.show();
+      position_daily_popup_window(app, &window);
+      raise_popup_above_tray(&window);
       let _ = window.set_focus();
     }
     Err(err) => log_desktop(&format!("daily popup create failed: {err}")),
@@ -880,4 +1159,127 @@ pub fn handle_app_navigation(app: &AppHandle, nav_url: &url::Url) -> bool {
     return false;
   }
   false
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn sits_on_tray_centered_on_icon() {
+    let work = PhysRect {
+      left: 0,
+      top: 0,
+      right: 1920,
+      bottom: 1140,
+    };
+    let chrome = TrayChrome {
+      taskbars: vec![PhysRect {
+        left: 0,
+        top: 1140,
+        right: 1920,
+        bottom: 1200,
+      }],
+      overflows: vec![],
+    };
+    let tray = Some((1800.0, 1152.0, 24.0, 24.0));
+    let (x, y) = place_popup_avoiding_tray(work, tray, &chrome, 380, 520, 12);
+    let icon_cx = 1800 + 12;
+    assert!(icon_cx >= x && icon_cx <= x + 380);
+    assert_eq!(x, 1920 - 380 - 12);
+    assert_eq!(y, 1152 - 520 - 12);
+    assert_eq!(y + 520 + 12, 1152);
+  }
+
+  #[test]
+  fn floats_on_tray_even_when_overflow_is_open() {
+    let work = PhysRect {
+      left: 0,
+      top: 0,
+      right: 1920,
+      bottom: 1140,
+    };
+    let chrome = TrayChrome {
+      taskbars: vec![PhysRect {
+        left: 0,
+        top: 1140,
+        right: 1920,
+        bottom: 1200,
+      }],
+      overflows: vec![PhysRect {
+        left: 1500,
+        top: 860,
+        right: 1900,
+        bottom: 1130,
+      }],
+    };
+    let tray = Some((1860.0, 1100.0, 24.0, 24.0));
+    let (x, y) = place_popup_avoiding_tray(work, tray, &chrome, 380, 520, 12);
+    let icon_cx = 1860 + 12;
+    assert!(icon_cx >= x && icon_cx <= x + 380);
+    assert_eq!(y, 1100 - 520 - 12);
+    assert_eq!(y + 520 + 12, 1100);
+  }
+
+  #[test]
+  fn keeps_popup_above_bottom_taskbar() {
+    let work = PhysRect {
+      left: 0,
+      top: 0,
+      right: 1920,
+      bottom: 1140,
+    };
+    let chrome = TrayChrome {
+      taskbars: vec![PhysRect {
+        left: 0,
+        top: 1140,
+        right: 1920,
+        bottom: 1200,
+      }],
+      overflows: vec![],
+    };
+    let tray = Some((1800.0, 1152.0, 24.0, 24.0));
+    let (_x, y) = place_popup_avoiding_tray(work, tray, &chrome, 380, 520, 12);
+    assert_eq!(y, 1152 - 520 - 12);
+    assert_eq!(y + 520 + 12, 1152);
+  }
+
+  #[test]
+  fn stays_above_icon_when_work_area_reaches_screen_bottom() {
+    let work = PhysRect {
+      left: 0,
+      top: 0,
+      right: 1920,
+      bottom: 1200,
+    };
+    let chrome = TrayChrome {
+      taskbars: vec![],
+      overflows: vec![],
+    };
+    let tray = Some((1800.0, 1152.0, 24.0, 24.0));
+    let (_x, y) = place_popup_avoiding_tray(work, tray, &chrome, 380, 520, 12);
+    assert_eq!(y, 1152 - 520 - 12);
+    assert_eq!(y + 520 + 12, 1152);
+  }
+
+  #[test]
+  fn falls_back_to_taskbar_when_icon_rect_missing() {
+    let work = PhysRect {
+      left: 0,
+      top: 0,
+      right: 1280,
+      bottom: 760,
+    };
+    let chrome = TrayChrome {
+      taskbars: vec![PhysRect {
+        left: 0,
+        top: 760,
+        right: 1280,
+        bottom: 800,
+      }],
+      overflows: vec![],
+    };
+    let (_x, y) = place_popup_avoiding_tray(work, None, &chrome, 380, 520, 12);
+    assert_eq!(y, 760 - 520 - 12);
+  }
 }
